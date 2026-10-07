@@ -10,9 +10,8 @@ The mission ends when every known task is served and every robot is back at
 the depot (or at the horizon T).
 
 Steps 1a and 3a are delegated to an Algorithm (see mrta/algorithms.py), chosen
-by name via `policy` or passed in directly as an Algorithm subclass:
-    "replan"  - re-solve over all unserved tasks from the robots' current cells.
-    "insert"  - keep current tours, cheapest-insert only the new tasks (baseline).
+by name via `algorithm` or passed in directly as an Algorithm subclass:
+    "greedy"  - cheapest insertion anywhere in a tour; on a reveal, insert only the new tasks.
 """
 from __future__ import annotations
 
@@ -23,12 +22,10 @@ from .algorithms import ALGORITHMS, Algorithm
 from .planner import Planner
 from .problem import Cell, Instance, Task
 
-POLICIES = tuple(ALGORITHMS)
-
 
 @dataclass
 class Result:
-    policy: str
+    algorithm: str
     lam: float
     objective: float          # J = total_wait + lam * energy
     total_wait: int
@@ -48,13 +45,13 @@ class Result:
 
 
 def run(instance: Instance, m: int = 4, lam: float = 0.5, T: int = 1000,
-        policy: str | type[Algorithm] = "replan", record: bool = False) -> Result:
-    if isinstance(policy, str):
-        if policy not in ALGORITHMS:
-            raise ValueError(f"policy must be one of {tuple(ALGORITHMS)}")
-        algo_cls = ALGORITHMS[policy]
+        algorithm: str | type[Algorithm] = "greedy", record: bool = False) -> Result:
+    if isinstance(algorithm, str):
+        if algorithm not in ALGORITHMS:
+            raise ValueError(f"algorithm must be one of {tuple(ALGORITHMS)}")
+        algo_cls = ALGORITHMS[algorithm]
     else:
-        algo_cls = policy
+        algo_cls = algorithm
     if not 0 <= lam <= 1:
         raise ValueError("lam must be between 0 and 1")
     grid, depot = instance.grid, instance.depot
@@ -121,7 +118,7 @@ def run(instance: Instance, m: int = 4, lam: float = 0.5, T: int = 1000,
     total_wait = sum((k.done_at if k.done_at is not None else T) - k.release for k in known)
 
     return Result(
-        policy=algo.name, lam=lam,
+        algorithm=algo.name, lam=lam,
         objective=total_wait + lam * energy,
         total_wait=total_wait, energy=energy,
         served=sum(k.done_at is not None for k in known), known=len(known),

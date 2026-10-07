@@ -50,17 +50,17 @@ class Algorithm:
         raise NotImplementedError
 
 
-@register("replan")
-class Replan(Algorithm):
-    """Re-solve over all unserved tasks from the robots' current cells."""
+@register("greedy")
+class Greedy(Algorithm):
+    """Greedy cheapest insertion: repeatedly place the (task, robot, position)
+    that increases J the least. A task can go anywhere in a tour, not just at
+    the end, but once placed it is never moved (no local search).
 
-    def update(self, starts, t, tours, pending, revealed):
-        return self.planner.plan(starts, t, pending)
+    On a reveal the current tours are kept and only the new tasks are inserted.
+    """
 
-
-@register("insert")
-class Insert(Algorithm):
-    """Keep current tours, cheapest-insert only the new tasks (baseline)."""
+    def initial(self, starts, t0, tasks):
+        return self.planner.insert_all(starts, t0, [[] for _ in starts], tasks)
 
     def update(self, starts, t, tours, pending, revealed):
         return self.planner.insert_all(starts, t, tours, revealed)

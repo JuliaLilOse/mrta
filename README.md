@@ -33,16 +33,15 @@ J = Σ_t w(t) + λ Σ_i e(π_i)
    4. Every robot moves one cell along a shortest path towards the first task of its tour, or back to the depot if its tour is empty.
 3. The mission ends when every known task is served and every robot is back at the depot (or at the horizon `T`).
 
-Policies for step 3a:
+Algorithms for steps 1a and 3a:
 
-- `replan`: solve again from scratch (cheapest insertion followed by relocate local search).
-- `insert`: keep the current tours and cheapest-insert only the new tasks (baseline).
+- `greedy`: repeatedly place the (task, robot, position) that raises `J` the least, anywhere in a tour, never moving a task once placed; on a reveal, keep the tours and insert only the new tasks.
 
 ### Adding an algorithm (`mrta/algorithms.py`)
 
 Steps 1a and 3a are delegated to an `Algorithm`. Subclass it and register a name;
-the name then works as `run(..., policy="my_algo")` and appears in the sweep and GUI.
-You can also pass an unregistered class directly: `run(..., policy=MyAlgo)`.
+the name then works as `run(..., algorithm="my_algo")` and appears in the sweep and GUI.
+You can also pass an unregistered class directly: `run(..., algorithm=MyAlgo)`.
 
 ```python
 from mrta import Algorithm, register
@@ -80,13 +79,15 @@ pip install -r requirements.txt
 pytest -q
 python -m scripts.sweep_lambda --seeds 10 --robots 4   # → results/sweep.csv, results/tradeoff.png
 python -m scripts.gui                                  # interactive viewer
+python -m scripts.gui --algorithm greedy               # viewer with a fixed algorithm
+python -m scripts.sweep_lambda --algorithm greedy         # sweep only these algorithms
 ```
 
 ```python
 from mrta import make_instance, run
 inst = make_instance(width=20, height=20, depot=(10, 10), n_high=12,
                      reveal_prob=0.6, cluster_size=4, cluster_radius=3, seed=0)
-res = run(inst, m=4, lam=0.5, T=1000, policy="replan", record=True)
+res = run(inst, m=4, lam=0.5, T=1000, algorithm="greedy", record=True)
 print(res.objective, res.mean_wait, res.energy, res.served, res.known)
 ```
 

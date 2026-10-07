@@ -1,10 +1,13 @@
 """Interactive viewer: run one instance and watch the robots serve it.
 
-    python -m scripts.gui
+    python -m scripts.gui                       # pick the algorithm in the window
+    python -m scripts.gui --algorithm greedy    # fix the algorithm before starting
 
 1 time unit = the time a robot needs to move one grid cell.
 Changing any setting reruns the simulation.
 """
+import argparse
+
 import matplotlib.pyplot as plt
 from matplotlib.collections import LineCollection
 from matplotlib.lines import Line2D
@@ -22,7 +25,7 @@ HIGH_COLOR, LOW_COLOR, DONE_COLOR, MUTED = "#2a78d6", "#eb6834", "#b8b7b2", "#52
 
 
 class Viewer:
-    def __init__(self):
+    def __init__(self, algorithm: str | None = None):
         self.fig = plt.figure(figsize=(12, 7.5))
         self.fig.canvas.manager.set_window_title("MRTA simulator")
         self.ax = self.fig.add_axes([0.03, 0.22, 0.52, 0.70])
@@ -40,11 +43,16 @@ class Viewer:
 
         # Settings
         self.fig.text(0.62, 0.50, "Settings", fontsize=14, weight="bold", va="top")
-        self.fig.text(0.62, 0.45, "When new tasks appear:", fontsize=11, color=MUTED, va="top")
-        self.policy = RadioButtons(self.fig.add_axes([0.62, 0.34, 0.30, 0.10], frameon=False),
-                                   list(ALGORITHMS))
-        for label in self.policy.labels:
-            label.set_fontsize(11)
+        self.fig.text(0.62, 0.45, "Algorithm:", fontsize=11, color=MUTED, va="top")
+        self.algorithm = algorithm
+        self.picker = None
+        if algorithm is None:
+            self.picker = RadioButtons(self.fig.add_axes([0.62, 0.34, 0.30, 0.10], frameon=False),
+                                       list(ALGORITHMS))
+            for label in self.picker.labels:
+                label.set_fontsize(11)
+        else:
+            self.fig.text(0.71, 0.45, algorithm, fontsize=11, weight="bold", va="top")
         self.lam = Slider(self.fig.add_axes([0.71, 0.27, 0.20, 0.03]), "λ", 0.0, 1.0,
                           valinit=0.5, valfmt="%.2f")
         self.robots = Slider(self.fig.add_axes([0.71, 0.21, 0.20, 0.03]), "robots", 1, 8,
@@ -64,7 +72,8 @@ class Viewer:
         self.rerun_timer.add_callback(self.rerun)
         for w in (self.lam, self.robots, self.seed):
             w.on_changed(lambda _: self.schedule_rerun())
-        self.policy.on_clicked(lambda _: self.rerun())
+        if self.picker is not None:
+            self.picker.on_clicked(lambda _: self.rerun())
         self.time.on_changed(lambda _: self.draw())
         self.play_btn.on_clicked(lambda _: self.toggle())
         self.reset_btn.on_clicked(lambda _: self.time.set_val(0))
@@ -86,7 +95,7 @@ class Viewer:
     def rerun(self):
         self.inst = make_instance(seed=int(self.seed.val), **INSTANCE)
         self.res = run(self.inst, m=int(self.robots.val), lam=self.lam.val, T=HORIZON,
-                       policy=self.policy.value_selected, record=True)
+                       algorithm=self.algorithm or self.picker.value_selected, record=True)
         self.t_end = len(self.res.trajectories[0]) - 1
         self.time.valmax = max(self.t_end, 1)
         self.time.ax.set_xlim(0, self.time.valmax)
@@ -188,7 +197,11 @@ class Viewer:
 
 
 def main():
-    Viewer()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--algorithm", choices=list(ALGORITHMS),
+                    help="algorithm for steps 1a and 3a (default: choose in the window)")
+    args = ap.parse_args()
+    Viewer(args.algorithm)
     plt.show()
 
 

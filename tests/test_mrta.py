@@ -67,10 +67,10 @@ def test_planner_near_optimal_on_tiny_instances(seed):
     assert p.total_cost(starts, 0, tours) <= 1.10 * opt
 
 
-@pytest.mark.parametrize("policy", ["replan", "insert"])
-def test_simulation_serves_everything_and_reveals_clusters(policy):
+@pytest.mark.parametrize("algorithm", list(ALGORITHMS))
+def test_simulation_serves_everything_and_reveals_clusters(algorithm):
     inst = make_instance(n_high=8, reveal_prob=1.0, cluster_size=3, seed=1)
-    res = run(inst, m=3, lam=0.5, policy=policy)
+    res = run(inst, m=3, lam=0.5, algorithm=algorithm)
     assert res.known == len(inst.all_tasks)          # every cluster was revealed
     assert res.served == res.known
     assert 1 <= res.replans <= 8                     # simultaneous reveals share one replan
@@ -90,8 +90,8 @@ class AllOnOne(Algorithm):
 
 def test_custom_algorithm_class_can_be_passed_to_run():
     inst = make_instance(n_high=5, reveal_prob=1.0, cluster_size=2, seed=4)
-    res = run(inst, m=3, policy=AllOnOne)
-    assert res.policy == "all_on_one"
+    res = run(inst, m=3, algorithm=AllOnOne)
+    assert res.algorithm == "all_on_one"
     assert res.served == res.known == len(inst.all_tasks)
     assert "all_on_one" not in ALGORITHMS
 
@@ -102,13 +102,13 @@ def test_algorithm_that_drops_tasks_is_rejected():
             return [[] for _ in starts]
 
     with pytest.raises(ValueError, match="cover"):
-        run(make_instance(n_high=3, seed=0), m=2, policy=Broken)
+        run(make_instance(n_high=3, seed=0), m=2, algorithm=Broken)
 
 
 def test_run_does_not_mutate_instance():
     inst = make_instance(n_high=5, reveal_prob=1.0, seed=2)
-    first = run(inst, m=2, policy="replan")
-    second = run(inst, m=2, policy="replan")
+    first = run(inst, m=2)
+    second = run(inst, m=2)
     assert first.objective == second.objective
     assert all(t.done_at is None for t in inst.all_tasks)
 

@@ -1,9 +1,10 @@
 """Sweep lambda for both policies over several random instances.
 
 Writes results/sweep.csv and results/tradeoff.png (mean energy vs mean wait,
-one point per lambda, one line per policy).
+one point per lambda, one line per algorithm).
 
     python -m scripts.sweep_lambda --seeds 10 --robots 4
+    python -m scripts.sweep_lambda --algorithm greedy
 """
 import argparse
 import csv
@@ -28,6 +29,8 @@ def main():
     ap.add_argument("--cluster-size", type=int, default=4)
     ap.add_argument("--horizon", type=int, default=1000)
     ap.add_argument("--out", default="results")
+    ap.add_argument("--algorithm", nargs="+", choices=list(ALGORITHMS), default=list(ALGORITHMS),
+                    help="algorithm(s) to run (default: all)")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
 
@@ -35,10 +38,10 @@ def main():
     for seed in range(args.seeds):
         inst = make_instance(n_high=args.high, reveal_prob=args.reveal_prob,
                              cluster_size=args.cluster_size, seed=seed)
-        for policy in list(ALGORITHMS):
+        for algo in args.algorithm:
             for lam in LAMBDAS:
-                r = run(inst, m=args.robots, lam=lam, T=args.horizon, policy=policy)
-                rows.append(dict(seed=seed, policy=policy, lam=lam, objective=r.objective,
+                r = run(inst, m=args.robots, lam=lam, T=args.horizon, algorithm=algo)
+                rows.append(dict(seed=seed, algorithm=algo, lam=lam, objective=r.objective,
                                  total_wait=r.total_wait, mean_wait=r.mean_wait,
                                  energy=r.energy, served=r.served, known=r.known,
                                  makespan=r.makespan, mission_end=r.mission_end, replans=r.replans,
@@ -50,15 +53,15 @@ def main():
         w.writeheader()
         w.writerows(rows)
 
-    print(f"{'policy':8} {'lambda':>6} {'J':>10} {'mean wait':>10} {'energy':>8} {'served':>9}")
+    print(f"{'algorithm':10} {'lambda':>6} {'J':>10} {'mean wait':>10} {'energy':>8} {'served':>9}")
     summary = {}
-    for policy in list(ALGORITHMS):
+    for algo in args.algorithm:
         for lam in LAMBDAS:
-            sel = [r for r in rows if r["policy"] == policy and r["lam"] == lam]
+            sel = [r for r in rows if r["algorithm"] == algo and r["lam"] == lam]
             s = {k: statistics.mean(r[k] for r in sel)
                  for k in ("objective", "mean_wait", "energy", "served", "known")}
-            summary[policy, lam] = s
-            print(f"{policy:8} {lam:6.2f} {s['objective']:10.1f} {s['mean_wait']:10.2f} "
+            summary[algo, lam] = s
+            print(f"{algo:10} {lam:6.2f} {s['objective']:10.1f} {s['mean_wait']:10.2f} "
                   f"{s['energy']:8.1f} {s['served']:4.1f}/{s['known']:<4.1f}")
 
     plot(summary, os.path.join(args.out, "tradeoff.png"), args)
@@ -72,18 +75,18 @@ def plot(summary, path, args):
 
     fig, ax = plt.subplots(figsize=(7, 4.5), facecolor=SURFACE)
     ax.set_facecolor(SURFACE)
-    for policy in list(ALGORITHMS):
-        xs = [summary[policy, lam]["energy"] for lam in LAMBDAS]
-        ys = [summary[policy, lam]["mean_wait"] for lam in LAMBDAS]
-        color = SERIES_COLORS[list(ALGORITHMS).index(policy) % len(SERIES_COLORS)]
-        ax.plot(xs, ys, color=color, linewidth=2, label=policy, zorder=2)
+    for algo in args.algorithm:
+        xs = [summary[algo, lam]["energy"] for lam in LAMBDAS]
+        ys = [summary[algo, lam]["mean_wait"] for lam in LAMBDAS]
+        color = SERIES_COLORS[list(ALGORITHMS).index(algo) % len(SERIES_COLORS)]
+        ax.plot(xs, ys, color=color, linewidth=2, label=algo, zorder=2)
         ax.scatter(xs, ys, s=64, color=color, edgecolors=SURFACE, linewidths=2, zorder=3)
         # direct label at the low-lambda end of each line
-        ax.annotate(policy, (xs[0], ys[0]), xytext=(6, 4), textcoords="offset points",
+        ax.annotate(algo, (xs[0], ys[0]), xytext=(6, 4), textcoords="offset points",
                     color=TEXT, fontsize=9)
-    # label a subset of lambda values once, on the replan line (avoids collisions)
+    # label a subset of lambda values once, on the first line (avoids collisions)
     for lam in (0.0, 0.25, 0.5, 1.0):
-        s = summary["replan", lam]
+        s = summary[args.algorithm[0], lam]
         ax.annotate(f"λ={lam:g}", (s["energy"], s["mean_wait"]), xytext=(6, -12),
                     textcoords="offset points", color=TEXT_2, fontsize=8)
 
