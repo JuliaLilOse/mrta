@@ -44,7 +44,7 @@ class Result:
         return self.total_wait / self.known if self.known else 0.0
 
 
-def run(instance: Instance, m: int = 4, lam: float = 0.5, T: int = 1000,
+def run(instance: Instance, m: int = 4, lam: float = 1, T: int = 1000,
         algorithm: str | type[Algorithm] = "greedy", record: bool = False) -> Result:
     if isinstance(algorithm, str):
         if algorithm not in ALGORITHMS:
@@ -52,8 +52,8 @@ def run(instance: Instance, m: int = 4, lam: float = 0.5, T: int = 1000,
         algo_cls = ALGORITHMS[algorithm]
     else:
         algo_cls = algorithm
-    if not 0 <= lam <= 1:
-        raise ValueError("lam must be between 0 and 1")
+    if lam < 0:
+        raise ValueError("lam must be at least 0")
     grid, depot = instance.grid, instance.depot
 
     # Work on fresh copies so one instance can be run under several settings.

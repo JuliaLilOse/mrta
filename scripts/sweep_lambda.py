@@ -13,7 +13,8 @@ import statistics
 
 from mrta import ALGORITHMS, make_instance, run
 
-LAMBDAS = [0.0, 0.1, 0.25, 0.5, 0.75, 1.0]
+# lambda = cost of one cell of travel, in time steps of waiting (log-spaced)
+LAMBDAS = [0, 1, 3, 10, 30, 100]
 
 # Categorical slots 1-2 of the reference palette; text stays in neutral ink.
 SERIES_COLORS = ["#2a78d6", "#eb6834", "#1f9e6e", "#8a5cd1", "#c8a400", "#d6457a"]
@@ -61,7 +62,7 @@ def main():
             s = {k: statistics.mean(r[k] for r in sel)
                  for k in ("objective", "mean_wait", "energy", "served", "known")}
             summary[algo, lam] = s
-            print(f"{algo:10} {lam:6.2f} {s['objective']:10.1f} {s['mean_wait']:10.2f} "
+            print(f"{algo:10} {lam:6g} {s['objective']:10.1f} {s['mean_wait']:10.2f} "
                   f"{s['energy']:8.1f} {s['served']:4.1f}/{s['known']:<4.1f}")
 
     plot(summary, os.path.join(args.out, "tradeoff.png"), args)
@@ -84,8 +85,8 @@ def plot(summary, path, args):
         # direct label at the low-lambda end of each line
         ax.annotate(algo, (xs[0], ys[0]), xytext=(6, 4), textcoords="offset points",
                     color=TEXT, fontsize=9)
-    # label a subset of lambda values once, on the first line (avoids collisions)
-    for lam in (0.0, 0.25, 0.5, 1.0):
+    # label each lambda value once, on the first line (avoids collisions)
+    for lam in LAMBDAS:
         s = summary[args.algorithm[0], lam]
         ax.annotate(f"λ={lam:g}", (s["energy"], s["mean_wait"]), xytext=(6, -12),
                     textcoords="offset points", color=TEXT_2, fontsize=8)

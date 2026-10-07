@@ -21,8 +21,14 @@ J = Σ_t w(t) + λ Σ_i e(π_i)
 |---|---|
 | `w(t)` | service time − release time (release = 0 for `T_H`, reveal time for `T_L`) |
 | `e(π_i)` | grid moves made by robot `i`, including its return to the depot |
-| `λ` | weight on energy, between 0 and 1 (0 = only waiting matters) |
+| `λ` | cost of one cell of travel, in time steps of waiting; any value ≥ 0 (0 = only waiting matters) |
 | unserved | known tasks not served by the horizon `T` count as waiting until `T` |
+
+Waiting dominates for small λ: one cell of detour delays every later task in a
+tour, so it costs about (tasks left in the tour) steps of waiting but only one
+cell of travel. The wait/distance trade-off therefore spans roughly λ = 1 … 30,
+and the sweep uses λ = 0, 1, 3, 10, 30, 100. Compare J only between runs with the
+same λ; J always grows with λ.
 
 ## Method (`mrta/sim.py`)
 
@@ -87,7 +93,7 @@ python -m scripts.sweep_lambda --algorithm greedy         # sweep only these alg
 from mrta import make_instance, run
 inst = make_instance(width=20, height=20, depot=(10, 10), n_high=12,
                      reveal_prob=0.6, cluster_size=4, cluster_radius=3, seed=0)
-res = run(inst, m=4, lam=0.5, T=1000, algorithm="greedy", record=True)
+res = run(inst, m=4, lam=1, T=1000, algorithm="greedy", record=True)
 print(res.objective, res.mean_wait, res.energy, res.served, res.known)
 ```
 

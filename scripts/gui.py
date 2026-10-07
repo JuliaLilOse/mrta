@@ -15,6 +15,8 @@ from matplotlib.widgets import Button, RadioButtons, Slider
 
 from mrta import ALGORITHMS, make_instance, run
 
+LAMBDAS = [0, 1, 3, 10, 30, 100]   # cost of one cell of travel, in time steps of waiting
+
 HORIZON = 1000
 INSTANCE = dict(n_high=12, reveal_prob=0.6, cluster_size=4)
 STEPS_PER_SECOND = 10   # playback speed
@@ -53,8 +55,11 @@ class Viewer:
                 label.set_fontsize(11)
         else:
             self.fig.text(0.71, 0.45, algorithm, fontsize=11, weight="bold", va="top")
-        self.lam = Slider(self.fig.add_axes([0.71, 0.27, 0.20, 0.03]), "λ", 0.0, 1.0,
-                          valinit=0.5, valfmt="%.2f")
+        # The slider picks an index into LAMBDAS so the log-spaced values are evenly spread.
+        self.lam = Slider(self.fig.add_axes([0.71, 0.27, 0.20, 0.03]), "λ", 0, len(LAMBDAS) - 1,
+                          valinit=LAMBDAS.index(1), valstep=1)
+        self.lam.valtext.set_text(f"{self.lam_value:g}")
+        self.lam.on_changed(lambda _: self.lam.valtext.set_text(f"{self.lam_value:g}"))
         self.robots = Slider(self.fig.add_axes([0.71, 0.21, 0.20, 0.03]), "robots", 1, 8,
                              valinit=4, valstep=1)
         self.seed = Slider(self.fig.add_axes([0.71, 0.15, 0.20, 0.03]), "scenario", 0, 50,
@@ -88,13 +93,17 @@ class Viewer:
         self.rerun()
 
     # --- simulation -------------------------------------------------------
+    @property
+    def lam_value(self):
+        return LAMBDAS[int(self.lam.val)]
+
     def schedule_rerun(self):
         self.rerun_timer.stop()
         self.rerun_timer.start()
 
     def rerun(self):
         self.inst = make_instance(seed=int(self.seed.val), **INSTANCE)
-        self.res = run(self.inst, m=int(self.robots.val), lam=self.lam.val, T=HORIZON,
+        self.res = run(self.inst, m=int(self.robots.val), lam=self.lam_value, T=HORIZON,
                        algorithm=self.algorithm or self.picker.value_selected, record=True)
         self.t_end = len(self.res.trajectories[0]) - 1
         self.time.valmax = max(self.t_end, 1)

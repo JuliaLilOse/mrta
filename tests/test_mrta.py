@@ -150,7 +150,7 @@ def test_robots_return_to_depot_on_the_edge():
     assert res.energy == sum(sum(a != b for a, b in zip(tr, tr[1:])) for tr in res.trajectories)
 
 
-@pytest.mark.parametrize("lam", [-0.1, 1.5])
-def test_lambda_must_be_between_0_and_1(lam):
+@pytest.mark.parametrize("lam", [-0.1, -5])
+def test_lambda_must_not_be_negative(lam):
     with pytest.raises(ValueError):
         run(make_instance(n_high=3, seed=0), lam=lam)
