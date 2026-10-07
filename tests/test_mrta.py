@@ -2,7 +2,7 @@ import itertools
 
 import pytest
 
-from mrta import Grid, Planner, Task, make_instance, run
+from mrta import ALGORITHMS, Algorithm, Grid, Planner, Task, make_instance, run
 
 
 def brute_force_cost(planner, starts, tasks):
@@ -36,11 +36,11 @@ def test_next_step_follows_shortest_path():
 
 def test_tour_cost_hand_computed():
     g = Grid(10, 10)
-    p = Planner(g, depot=(0, 0), lam=2.0)
+    p = Planner(g, depot=(0, 0), lam=1.0)
     a = Task(0, (3, 0), "H", release=0)
     b = Task(1, (3, 4), "H", release=0)
     # arrivals 3 and 7 -> wait 10; energy 7 out + 7 back = 14
-    assert p.tour_cost((0, 0), 0, [a, b]) == 10 + 2.0 * 14
+    assert p.tour_cost((0, 0), 0, [a, b]) == 10 + 1.0 * 14
 
 
 def test_insertion_delta_matches_full_recompute():
@@ -77,6 +77,34 @@ def test_simulation_serves_everything_and_reveals_clusters(policy):
     assert res.objective == res.total_wait + 0.5 * res.energy
 
 
+class AllOnOne(Algorithm):
+    """Trivial custom algorithm: every task goes to robot 0 in list order."""
+    name = "all_on_one"
+
+    def initial(self, starts, t0, tasks):
+        return [list(tasks)] + [[] for _ in starts[1:]]
+
+    def update(self, starts, t, tours, pending, revealed):
+        return self.initial(starts, t, pending)
+
+
+def test_custom_algorithm_class_can_be_passed_to_run():
+    inst = make_instance(n_high=5, reveal_prob=1.0, cluster_size=2, seed=4)
+    res = run(inst, m=3, policy=AllOnOne)
+    assert res.policy == "all_on_one"
+    assert res.served == res.known == len(inst.all_tasks)
+    assert "all_on_one" not in ALGORITHMS
+
+
+def test_algorithm_that_drops_tasks_is_rejected():
+    class Broken(Algorithm):
+        def initial(self, starts, t0, tasks):
+            return [[] for _ in starts]
+
+    with pytest.raises(ValueError, match="cover"):
+        run(make_instance(n_high=3, seed=0), m=2, policy=Broken)
+
+
 def test_run_does_not_mutate_instance():
     inst = make_instance(n_high=5, reveal_prob=1.0, seed=2)
     first = run(inst, m=2, policy="replan")
@@ -109,3 +137,20 @@ def test_revealed_task_under_idle_robot_is_served_immediately():
     res = run(inst, m=2, lam=0.5)
     assert res.served == 2
     assert res.total_wait == 2                     # parent waits 2, child waits 0
+
+
+def test_robots_return_to_depot_on_the_edge():
+    inst = make_instance(n_high=8, reveal_prob=1.0, cluster_size=3, seed=5)
+    assert inst.depot[1] == 0                        # depot on the bottom edge
+    res = run(inst, m=3, record=True)
+    assert res.served == res.known
+    assert all(traj[-1] == inst.depot for traj in res.trajectories)
+    assert res.mission_end >= res.makespan
+    # every move is counted, and nothing extra is charged once robots are home
+    assert res.energy == sum(sum(a != b for a, b in zip(tr, tr[1:])) for tr in res.trajectories)
+
+
+@pytest.mark.parametrize("lam", [-0.1, 1.5])
+def test_lambda_must_be_between_0_and_1(lam):
+    with pytest.raises(ValueError):
+        run(make_instance(n_high=3, seed=0), lam=lam)

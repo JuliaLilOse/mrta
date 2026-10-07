@@ -92,11 +92,16 @@ class Instance:
         return self.high_tasks + [c for h in self.high_tasks for c in h.hidden_children]
 
 
-def make_instance(width=20, height=20, obstacles=frozenset(), depot=(0, 0),
+def make_instance(width=20, height=20, obstacles=frozenset(), depot=None,
                   n_high=10, reveal_prob=0.5, cluster_size=4, cluster_radius=3,
                   seed=0) -> Instance:
-    """Random instance. Only cells reachable from the depot are used for tasks."""
+    """Random instance. Only cells reachable from the depot are used for tasks.
+
+    The depot defaults to the middle of the bottom edge of the area.
+    """
     rng = random.Random(seed)
+    if depot is None:
+        depot = (width // 2, 0)
     grid = Grid(width, height, obstacles)
     reachable = sorted(c for c in grid.distances_from(depot) if c != depot)
     if n_high > len(reachable):

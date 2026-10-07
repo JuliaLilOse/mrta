@@ -4,6 +4,13 @@ Discrete-time simulation of `m` robots on a 2D grid serving **high-level tasks**
 `T_H` (known up front), whose completion may reveal clusters of **low-level tasks**
 `T_L`. Robots replan online when tasks are revealed.
 
+**Use case: environmental monitoring.** Robots leave a hub (the depot, on the
+edge of the area), visit points of interest / sensors (`T_H`), and return to
+the hub. Inspired by adaptive monitoring, a measurement at a point of interest
+may call for denser sampling around it, which reveals nearby `T_L` tasks. The
+task list therefore starts as `T = T_H` at `t = 0` and grows dynamically:
+`T(t) = T_H ∪ {T_L tasks revealed by time t}`.
+
 Objective (lower is better):
 
 ```
@@ -13,7 +20,8 @@ J = Σ_t w(t) + λ Σ_i e(π_i)
 | Symbol | Definition in the code |
 |---|---|
 | `w(t)` | service time − release time (release = 0 for `T_H`, reveal time for `T_L`) |
-| `e(π_i)` | grid moves made by robot `i`, plus its return to the depot at the end |
+| `e(π_i)` | grid moves made by robot `i`, including its return to the depot |
+| `λ` | weight on energy, between 0 and 1 (0 = only waiting matters) |
 | unserved | known tasks not served by the horizon `T` count as waiting until `T` |
 
 ## Method (`mrta/sim.py`)
@@ -22,12 +30,36 @@ J = Σ_t w(t) + λ Σ_i e(π_i)
 2. For `t = 0 … T`:
    3. A robot standing on the first task of its tour services it. Completed `T_H` tasks reveal their hidden `T_L` cluster.
    3a. If tasks were revealed, update the tours over **all unserved tasks**, starting from the robots' **current** cells at time `t`.
-   4. Every robot with a non-empty tour moves one cell along a shortest path.
+   4. Every robot moves one cell along a shortest path towards the first task of its tour, or back to the depot if its tour is empty.
+3. The mission ends when every known task is served and every robot is back at the depot (or at the horizon `T`).
 
 Policies for step 3a:
 
 - `replan`: solve again from scratch (cheapest insertion followed by relocate local search).
 - `insert`: keep the current tours and cheapest-insert only the new tasks (baseline).
+
+### Adding an algorithm (`mrta/algorithms.py`)
+
+Steps 1a and 3a are delegated to an `Algorithm`. Subclass it and register a name;
+the name then works as `run(..., policy="my_algo")` and appears in the sweep and GUI.
+You can also pass an unregistered class directly: `run(..., policy=MyAlgo)`.
+
+```python
+from mrta import Algorithm, register
+
+@register("my_algo")
+class MyAlgo(Algorithm):
+    def initial(self, starts, t0, tasks):                    # step 1a (default: planner.plan)
+        ...
+    def update(self, starts, t, tours, pending, revealed):   # step 3a, T_L just revealed
+        ...                                                  # return one tour per robot
+```
+
+`self.planner` exposes the objective (`tour_cost`, `total_cost`) and the
+existing heuristics (`insert_all`, `relocate`, `best_insertion`). The simulator
+checks that the returned tours cover every pending task exactly once.
+Register algorithms before importing `scripts.sweep_lambda` or `scripts.gui`
+(e.g. add them to `mrta/algorithms.py`) so they show up there.
 
 ## Planner (`mrta/planner.py`)
 
@@ -47,6 +79,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 pytest -q
 python -m scripts.sweep_lambda --seeds 10 --robots 4   # → results/sweep.csv, results/tradeoff.png
+python -m scripts.gui                                  # interactive viewer
 ```
 
 ```python
