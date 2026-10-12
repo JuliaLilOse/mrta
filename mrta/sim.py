@@ -1,17 +1,17 @@
 """Discrete-time simulation of the method:
 
-1.  Get T_H; compute initial tours pi_1..pi_m over T_H.
-2.  for t = 0 .. T:
-3.      check which tour heads were reached; completed T_H tasks may reveal T_L.
-3a.     if new T_L tasks appeared: update tours over all unserved tasks.
-4.      move every robot one cell along its tour; a robot with an empty tour
-        heads back to the depot.
-The mission ends when every known task is served and every robot is back at
-the depot (or at the horizon T).
+1.  Get T_H
+1a.     compute initial tours pi_1..pi_m over T_H
+2.  for time = 0 to time = horizon (1000 by default)
+3.      T_L, T_H <- check if T_H locations were reached
+3a.     if T_L is not empty: assign T_L u T_H, update tours pi_1..pi_m
+4.      move all robots along pi_1..pi_m (a robot with an empty tour heads
+        back to the depot)
+The mission ends early when every known task is served and every robot is
+back at the depot.
 
-Steps 1a and 3a are delegated to an Algorithm (see mrta/algorithms.py), chosen
-by name via `algorithm` or passed in directly as an Algorithm subclass:
-    "greedy"  - cheapest insertion anywhere in a tour; on a reveal, insert only the new tasks.
+Steps 1a and 3a are delegated to an Algorithm (see mrta/algorithms/), chosen
+by name (a key of ALGORITHMS) or passed in directly as an Algorithm subclass.
 """
 from __future__ import annotations
 
@@ -19,8 +19,12 @@ import time
 from dataclasses import dataclass, field
 
 from .algorithms import ALGORITHMS, Algorithm
-from .planner import Planner
+from .objective import Objective
 from .problem import Cell, Instance, Task
+
+# λ values compared by the sweep and offered in the GUI: the cost of one cell of
+# travel, in units of waiting (log-spaced, since waiting dominates for small λ).
+LAMBDAS = [0, 1, 3, 10, 30, 100]
 
 
 @dataclass
@@ -32,79 +36,57 @@ class Result:
     energy: int
     served: int
     known: int                # tasks revealed during the run (T_H + revealed T_L)
-    makespan: int             # time step at which the last task was serviced
-    mission_end: int          # time step at which all robots were back at the depot
-    replans: int
-    plan_seconds: float
+    makespan: int             # time at which the last task was serviced
+    mission_end: int          # time at which the simulation stopped
+    replans: int              # number of step-3a updates
+    plan_seconds: float       # wall-clock time spent in the algorithm
+    done_at: dict[Task, int] = field(repr=False, default_factory=dict)   # service time per served task
     trajectories: list[list[Cell]] = field(repr=False, default_factory=list)
-    tasks: list[Task] = field(repr=False, default_factory=list)   # all T_H and T_L, incl. never revealed
 
     @property
     def mean_wait(self) -> float:
         return self.total_wait / self.known if self.known else 0.0
 
 
-def run(instance: Instance, m: int = 4, lam: float = 1, T: int = 1000,
+def run(instance: Instance, m: int = 4, lam: float = 1, horizon: int = 1000,
         algorithm: str | type[Algorithm] = "greedy", record: bool = False) -> Result:
-    if isinstance(algorithm, str):
-        if algorithm not in ALGORITHMS:
-            raise ValueError(f"algorithm must be one of {tuple(ALGORITHMS)}")
-        algo_cls = ALGORITHMS[algorithm]
-    else:
-        algo_cls = algorithm
-    if lam < 0:
-        raise ValueError("lam must be at least 0")
+    """Simulate one mission. The instance is not modified, so it can be reused."""
+    algo_cls = _resolve_algorithm(algorithm)
+    _validate(instance, m, lam, horizon)
     grid, depot = instance.grid, instance.depot
-
-    # Work on fresh copies so one instance can be run under several settings.
-    high = _fresh_copy(instance.high_tasks)
-    planner = Planner(grid, depot, lam)
-    algo = algo_cls(planner)
+    algo = algo_cls(Objective(grid, depot, lam))
 
     pos: list[Cell] = [depot] * m
     moves = [0] * m
-    pending: list[Task] = list(high)
-    known: list[Task] = list(high)
+    known: list[Task] = list(instance.high_tasks)
+    pending: list[Task] = list(known)
+    done_at: dict[Task, int] = {}
     trajectories = [[depot] for _ in range(m)] if record else []
 
-    t_plan = time.perf_counter()
-    tours = algo.initial(list(pos), 0, list(pending))               # 1a
+    clock = time.perf_counter()
+    tours = algo.initial(list(pos), 0, list(pending))                     # 1a
+    plan_seconds = time.perf_counter() - clock
     _check_tours(algo, tours, pending, m)
-    plan_seconds = time.perf_counter() - t_plan
     replans = 0
-    makespan = 0
 
-    for t in range(T + 1):                                         # 2
+    for step in range(horizon + 1):                                       # 2
         # A new plan can put a task under a robot that is already standing on
         # it, so check arrivals again after every update until nothing changes.
-        while True:
-            revealed: list[Task] = []
-            for i in range(m):                                     # 3
-                while tours[i] and tours[i][0].pos == pos[i]:
-                    task = tours[i].pop(0)
-                    task.done_at = t
-                    makespan = t
-                    pending.remove(task)
-                    for child in task.hidden_children:
-                        child.release = t
-                        revealed.append(child)
-            if not revealed:
-                break
-
-            pending += revealed                                    # 3a
+        while revealed := _serve_arrivals(tours, pos, step, pending, done_at):   # 3
+            pending += revealed                                           # 3a
             known += revealed
-            t_plan = time.perf_counter()
-            tours = algo.update(list(pos), t, [list(x) for x in tours],
+            clock = time.perf_counter()
+            tours = algo.update(list(pos), step, [list(tour) for tour in tours],
                                 list(pending), list(revealed))
+            plan_seconds += time.perf_counter() - clock
             _check_tours(algo, tours, pending, m)
-            plan_seconds += time.perf_counter() - t_plan
             replans += 1
 
-        mission_end = t
-        if t == T or (not pending and all(p == depot for p in pos)):
+        mission_end = step
+        if step == horizon or (not pending and all(p == depot for p in pos)):
             break
 
-        for i in range(m):                                         # 4
+        for i in range(m):                                                # 4
             goal = tours[i][0].pos if tours[i] else depot
             if pos[i] != goal:
                 pos[i] = grid.next_step(pos[i], goal)
@@ -112,20 +94,54 @@ def run(instance: Instance, m: int = 4, lam: float = 1, T: int = 1000,
             if record:
                 trajectories[i].append(pos[i])
 
-    # Robots return to the depot; if the horizon cut that short, charge the rest.
+    # If the horizon stopped the robots early, charge their way back to the depot.
     energy = sum(moves) + sum(grid.dist(p, depot) for p in pos)
-    # Unserved known tasks are charged as waiting until the horizon.
-    total_wait = sum((k.done_at if k.done_at is not None else T) - k.release for k in known)
+    # Known tasks not served by the horizon are charged as waiting until the horizon.
+    total_wait = sum(done_at.get(task, horizon) for task in known)
 
     return Result(
         algorithm=algo.name, lam=lam,
         objective=total_wait + lam * energy,
         total_wait=total_wait, energy=energy,
-        served=sum(k.done_at is not None for k in known), known=len(known),
-        makespan=makespan, mission_end=mission_end, replans=replans, plan_seconds=plan_seconds,
-        trajectories=trajectories,
-        tasks=high + [c for h in high for c in h.hidden_children],
+        served=len(done_at), known=len(known),
+        makespan=max(done_at.values(), default=0), mission_end=mission_end,
+        replans=replans, plan_seconds=plan_seconds,
+        done_at=done_at, trajectories=trajectories,
     )
+
+
+def _serve_arrivals(tours, pos: list[Cell], step: int, pending: list[Task],
+                    done_at: dict[Task, int]) -> list[Task]:
+    """Step 3: service every tour head a robot is standing on; return revealed T_L tasks."""
+    revealed: list[Task] = []
+    for tour, cell in zip(tours, pos):
+        while tour and tour[0].pos == cell:
+            task = tour.pop(0)
+            done_at[task] = step
+            pending.remove(task)
+            revealed += task.cluster
+    return revealed
+
+
+def _resolve_algorithm(algorithm: str | type[Algorithm]) -> type[Algorithm]:
+    if isinstance(algorithm, str):
+        if algorithm not in ALGORITHMS:
+            raise ValueError(f"algorithm must be one of {tuple(ALGORITHMS)}, got {algorithm!r}")
+        return ALGORITHMS[algorithm]
+    return algorithm
+
+
+def _validate(instance: Instance, m: int, lam: float, horizon: int) -> None:
+    if m < 1:
+        raise ValueError("m must be at least 1")
+    if lam < 0:
+        raise ValueError("lam must be at least 0")
+    if horizon < 0:
+        raise ValueError("horizon must be at least 0")
+    reachable = instance.grid.distances_from(instance.depot)
+    unreachable = [task for task in instance.all_tasks if task.pos not in reachable]
+    if unreachable:
+        raise ValueError(f"tasks not reachable from the depot: {unreachable}")
 
 
 def _check_tours(algo: Algorithm, tours, pending: list[Task], m: int) -> None:
@@ -134,11 +150,3 @@ def _check_tours(algo: Algorithm, tours, pending: list[Task], m: int) -> None:
     if len(tours) != m or sorted(planned) != sorted(id(task) for task in pending):
         raise ValueError(f"algorithm {algo.name!r} returned tours that do not cover "
                          f"every pending task exactly once across {m} robots")
-
-
-def _fresh_copy(high: list[Task]) -> list[Task]:
-    out = []
-    for h in high:
-        kids = [Task(c.id, c.pos, c.level) for c in h.hidden_children]
-        out.append(Task(h.id, h.pos, h.level, release=0, hidden_children=kids))
-    return out

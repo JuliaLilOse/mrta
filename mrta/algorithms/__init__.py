@@ -1,0 +1,14 @@
+"""Algorithms for steps 1a and 3a of the method, one per file.
+
+To add an algorithm, create a file here with a subclass of Algorithm that
+implements initial() and update() and sets `name`, then add it to ALGORITHMS.
+"""
+from .base import Algorithm
+from .greedy import Greedy
+
+# Algorithms available by name in run(), the sweep and the GUI.
+ALGORITHMS: dict[str, type[Algorithm]] = {
+    Greedy.name: Greedy,
+}
+
+__all__ = ["ALGORITHMS", "Algorithm", "Greedy"]

@@ -1,107 +1,182 @@
 # MRTA
 
-Discrete-time simulation of `m` robots on a 2D grid serving **high-level tasks**
-`T_H` (known up front), whose completion may reveal clusters of **low-level tasks**
-`T_L`. Robots replan online when tasks are revealed.
+A discrete-time simulator for **multi-robot task allocation with tasks that
+appear during the mission**. Robots leave a depot, visit high-level tasks
+(`T_H`) known in advance, and replan whenever completing one reveals a cluster
+of nearby low-level tasks (`T_L`).
 
-**Use case: environmental monitoring.** Robots leave a hub (the depot, on the
-edge of the area), visit points of interest / sensors (`T_H`), and return to
-the hub. Inspired by adaptive monitoring, a measurement at a point of interest
-may call for denser sampling around it, which reveals nearby `T_L` tasks. The
-task list therefore starts as `T = T_H` at `t = 0` and grows dynamically:
-`T(t) = T_H ∪ {T_L tasks revealed by time t}`.
+Motivating use case: monitoring a long coastline. Sensors (`T_H`) are placed
+along the coast, and a reading at a sensor can call for a closer look in that
+sensor's area (`T_L`).
 
-Objective (lower is better):
+## Quick start
 
-```
-J = Σ_t w(t) + λ Σ_i e(π_i)
-```
-
-| Symbol | Definition in the code |
-|---|---|
-| `w(t)` | service time − release time (release = 0 for `T_H`, reveal time for `T_L`) |
-| `e(π_i)` | grid moves made by robot `i`, including its return to the depot |
-| `λ` | cost of one cell of travel, in time steps of waiting; any value ≥ 0 (0 = only waiting matters) |
-| unserved | known tasks not served by the horizon `T` count as waiting until `T` |
-
-Waiting dominates for small λ: one cell of detour delays every later task in a
-tour, so it costs about (tasks left in the tour) steps of waiting but only one
-cell of travel. The wait/distance trade-off therefore spans roughly λ = 1 … 30,
-and the sweep uses λ = 0, 1, 3, 10, 30, 100. Compare J only between runs with the
-same λ; J always grows with λ.
-
-## Method (`mrta/sim.py`)
-
-1. Plan initial tours over `T_H` from the depot.
-2. For `t = 0 … T`:
-   3. A robot standing on the first task of its tour services it. Completed `T_H` tasks reveal their hidden `T_L` cluster.
-   3a. If tasks were revealed, update the tours over **all unserved tasks**, starting from the robots' **current** cells at time `t`.
-   4. Every robot moves one cell along a shortest path towards the first task of its tour, or back to the depot if its tour is empty.
-3. The mission ends when every known task is served and every robot is back at the depot (or at the horizon `T`).
-
-Algorithms for steps 1a and 3a:
-
-- `greedy`: repeatedly place the (task, robot, position) that raises `J` the least, anywhere in a tour, never moving a task once placed; on a reveal, keep the tours and insert only the new tasks.
-
-### Adding an algorithm (`mrta/algorithms.py`)
-
-Steps 1a and 3a are delegated to an `Algorithm`. Subclass it and register a name;
-the name then works as `run(..., algorithm="my_algo")` and appears in the sweep and GUI.
-You can also pass an unregistered class directly: `run(..., algorithm=MyAlgo)`.
-
-```python
-from mrta import Algorithm, register
-
-@register("my_algo")
-class MyAlgo(Algorithm):
-    def initial(self, starts, t0, tasks):                    # step 1a (default: planner.plan)
-        ...
-    def update(self, starts, t, tours, pending, revealed):   # step 3a, T_L just revealed
-        ...                                                  # return one tour per robot
-```
-
-`self.planner` exposes the objective (`tour_cost`, `total_cost`) and the
-existing heuristics (`insert_all`, `relocate`, `best_insertion`). The simulator
-checks that the returned tours cover every pending task exactly once.
-Register algorithms before importing `scripts.sweep_lambda` or `scripts.gui`
-(e.g. add them to `mrta/algorithms.py`) so they show up there.
-
-## Planner (`mrta/planner.py`)
-
-Minimising the sum of arrival times makes this a multi-vehicle *traveling
-repairman* (minimum-latency) problem, not a distance-minimising mTSP. Order
-within a tour matters, so the planner evaluates the full objective:
-
-- **Cheapest insertion** with O(1) incremental insertion cost (a detour delays every later task in the tour).
-- **Relocate** local search: move single tasks within or between tours while `J` decreases.
-
-Tests check the planner stays within 10% of brute-force optimal on tiny instances.
-
-## Usage
+Requires Python 3.10+.
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
-pytest -q
-python -m scripts.sweep_lambda --seeds 10 --robots 4   # → results/sweep.csv, results/tradeoff.png
-python -m scripts.gui                                  # interactive viewer
-python -m scripts.gui --algorithm greedy               # viewer with a fixed algorithm
-python -m scripts.sweep_lambda --algorithm greedy         # sweep only these algorithms
+
+pytest -q                      # run the tests
+python -m scripts.gui          # watch a mission in the interactive viewer
+python -m scripts.sweep_lambda # compare wait vs energy across λ
 ```
+
+Run all commands from the repository root.
+
+## Running
+
+### Interactive viewer
+
+```bash
+python -m scripts.gui
+python -m scripts.gui --algorithm greedy   # fix the algorithm instead of choosing in the window
+```
+
+Opens a window with the grid, the robots and their tasks. Use the controls to
+pick the algorithm, λ, the number of robots and the scenario (random seed);
+changing a setting reruns the mission. **Play** / **Reset** and the time slider
+replay it step by step. The panel shows tasks visited, total wait, distance and
+J up to the current time.
+
+### λ sweep
+
+```bash
+python -m scripts.sweep_lambda --seeds 10 --robots 4
+```
+
+Runs every algorithm for each λ in `0, 1, 3, 10, 30, 100` on `--seeds` random
+scenarios, prints a summary table, and writes:
+
+- `results/sweep.csv`: one row per run, with the scenario settings and the results (J, wait, energy, tasks served, replans, …)
+- `results/tradeoff.png`: mean energy vs mean wait, one point per λ
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--seeds` | 10 | number of random scenarios |
+| `--robots` | 4 | number of robots `m` |
+| `--width`, `--height` | 80, 40 | grid size (width = length of the coast) |
+| `--high` | 10 | number of sensors (high-level tasks) |
+| `--reveal-prob` | 0.6 | chance a sensor hides a cluster |
+| `--max-cluster-size` | 6 | largest cluster; each cluster's size is random from 1 to this |
+| `--cluster-radius` | 6 | max moves from a sensor to its low-level tasks |
+| `--horizon` | 1000 | time at which the simulation stops |
+| `--algorithm` | all | algorithm(s) to run |
+| `--out` | `results` | output folder |
+
+### From Python
 
 ```python
 from mrta import make_instance, run
-inst = make_instance(width=20, height=20, depot=(10, 10), n_high=12,
-                     reveal_prob=0.6, cluster_size=4, cluster_radius=3, seed=0)
-res = run(inst, m=4, lam=1, T=1000, algorithm="greedy", record=True)
+
+inst = make_instance(seed=0)          # the default coastline scenario
+res = run(inst, m=4, lam=1, algorithm="greedy")
 print(res.objective, res.mean_wait, res.energy, res.served, res.known)
 ```
 
+`make_instance` builds a random coastline scenario: an 80 × 40 area whose
+bottom edge is the shore, with the depot in the middle of the shore. The coast
+is split into `n_high` equal sections (default 10), each with one sensor near
+its middle. A sensor hides a cluster (`reveal_prob`, default 0.6) of low-level
+tasks in its own section, within `cluster_radius` moves of it (default 6). Each
+cluster's size is random, from 1 to `max_cluster_size` (default 6). `run` simulates one mission and returns a `Result`.
+It never modifies the instance, so one instance can be reused across runs.
+
+## Problem
+
+$m$ robots start from a depot $D$ on a 2D grid $G = \{1, \dots, X\} \times \{1, \dots, Y\}$.
+Each task $t$ is a cell that one robot must visit. The task set starts as the
+high-level tasks $T_H$, known before deployment. Completing a task in $T_H$ may
+reveal a cluster of low-level tasks $T_L$, so $\mathcal{T} = T_H \cup T_L$ grows
+during the mission.
+
+Given tours $\Pi = \{\pi_1, \dots, \pi_m\}$, with $w(t, \pi)$ the wait time of task
+$t$ and $e(\pi_i)$ the energy of tour $\pi_i$, we solve
+
+$$\min_{\Pi} \sum_{t \in \mathcal{T}} w(t, \pi) + \lambda \sum_{i=1}^{m} e(\pi_i), \qquad \lambda \ge 0.$$
+
+In the code the objective is `J` (lower is better):
+
+- $w(t, \pi)$ is the time at which $t$ is served, counted from time 0.
+- $e(\pi_i)$ is robot $i$'s grid moves, including the return to the depot.
+- Tasks still unserved at the horizon wait until the horizon.
+
+Compare J only between runs with the same λ.
+
+## Method
+
+1. Get $T_H$  
+   a. compute initial tours over $T_H$: $\pi_1, \dots, \pi_m$
+2. for step = 0 to step = 1000
+3. $T_L, T_H \leftarrow$ check if $T_H$ locations were reached  
+   a. If $T_L \neq \emptyset$: assign $T_L \cup T_H$ and update tours $\pi_1, \dots, \pi_m$
+4. Move all robots along $\pi_1, \dots, \pi_m$
+
+At steps 1.a and 3.a we solve a multi-vehicle traveling repairman problem
+(MVTRP) over $T_L \cup T_H$: because the objective sums wait times, the order of
+tasks within a tour matters, not just which tasks a tour contains.
+
+Available algorithms for steps 1.a and 3.a:
+
+- `greedy`: repeatedly place the (task, robot, position) that raises J the least;
+  once placed, a task is never moved. On a reveal, keep the tours and insert only
+  the new tasks.
+
+## Project structure
+
+```
+mrta/
+  problem.py         grid, distances, Task, Instance, make_instance
+  objective.py       scores tours under J (does not build them)
+  algorithms/
+    base.py          Algorithm: the interface for steps 1.a and 3.a
+    greedy.py        greedy cheapest insertion
+    __init__.py      ALGORITHMS: the algorithms available by name
+  sim.py             the method loop (steps 2–4) and Result
+scripts/
+  gui.py             interactive viewer
+  sweep_lambda.py    λ sweep → CSV + plot
+tests/
+  test_mrta.py
+```
+
+## Adding an algorithm
+
+Each algorithm is a subclass of `Algorithm` in its own file, and must implement
+both steps:
+
+```python
+# mrta/algorithms/my_algo.py
+from .base import Algorithm
+
+class MyAlgo(Algorithm):
+    name = "my_algo"
+
+    def initial(self, starts, step, tasks):                     # step 1.a
+        ...                                                     # return one tour per robot
+    def update(self, starts, step, tours, pending, revealed):   # step 3.a
+        ...                                                     # tours covering all of pending
+```
+
+Then add it to `ALGORITHMS` in `mrta/algorithms/__init__.py`:
+
+```python
+from .my_algo import MyAlgo
+ALGORITHMS = {Greedy.name: Greedy, MyAlgo.name: MyAlgo}
+```
+
+It is then available as `run(..., algorithm="my_algo")`, in the viewer and in
+the sweep. Inside an algorithm, `self.objective` scores candidate tours
+(`tour_cost`, `total_cost`, `insertion_delta`). The simulator raises an error if
+the returned tours do not cover every pending task exactly once.
+
 ## Modelling assumptions
 
-- 4-connected grid, unit moves, one move per time step, no service time.
-- Robots are points (no inter-robot collisions).
-- Robots with an empty tour wait where they are rather than returning to the depot.
-- A robot only services tasks in its own tour, even if it passes over another task's cell.
+- 4-connected grid with obstacles; one move per unit of time; no service time.
+- Robots are points (no collisions).
+- A robot only serves tasks in its own tour, even if it passes over another task's cell.
+- A robot with an empty tour heads back to the depot. The mission ends when every
+  known task is served and every robot is back, or at the horizon.
 - Replanning may reassign a robot's current target task.
-- Hidden clusters are fixed when the instance is generated and are invisible to the planner until revealed.
+- Clusters are fixed when the instance is generated and hidden from the algorithm until revealed.

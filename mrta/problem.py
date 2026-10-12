@@ -3,33 +3,34 @@ from __future__ import annotations
 
 import random
 from collections import deque
-from dataclasses import dataclass, field
-from typing import Optional
+from dataclasses import dataclass
+from typing import Literal
 
 Cell = tuple[int, int]
 
 NEIGHBOURS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 
-@dataclass(eq=False)
+@dataclass(frozen=True, eq=False)
 class Task:
-    """A location that one robot must visit.
+    """A location that one robot must visit. Tasks are never modified.
 
-    High-level tasks (level "H") are known at t = 0. Each may hide a cluster of
-    low-level tasks (level "L") that are revealed when the parent is completed.
+    High-level tasks (level "H", T_H) are known from the start. Each may hide a
+    cluster of low-level tasks (level "L", T_L) that is revealed when the
+    high-level task is completed. Tasks compare by identity, so two tasks on
+    the same cell differ.
     """
     id: int
     pos: Cell
-    level: str
-    release: Optional[int] = None      # time the task became known
-    done_at: Optional[int] = None      # time the task was serviced
-    hidden_children: list[Task] = field(default_factory=list)
+    level: Literal["H", "L"]
+    cluster: tuple[Task, ...] = ()
 
-    @property
-    def wait(self) -> Optional[int]:
-        if self.release is None or self.done_at is None:
-            return None
-        return self.done_at - self.release
+    def __post_init__(self):
+        if self.level not in ("H", "L"):
+            raise ValueError(f'task level must be "H" or "L", got {self.level!r}')
+        if self.level == "L" and self.cluster:
+            raise ValueError("only high-level tasks can hide a cluster")
+        object.__setattr__(self, "cluster", tuple(self.cluster))
 
     def __repr__(self) -> str:
         return f"Task({self.level}{self.id}@{self.pos})"
@@ -81,44 +82,67 @@ class Grid:
         raise ValueError(f"no step from {cur} towards {goal}")
 
 
-@dataclass
+@dataclass(frozen=True)
 class Instance:
+    """A problem to solve: the grid, the depot D and the high-level tasks T_H
+    (each carrying its hidden cluster of T_L tasks). Never modified."""
     grid: Grid
     depot: Cell
-    high_tasks: list[Task]
+    high_tasks: tuple[Task, ...]
+
+    def __post_init__(self):
+        object.__setattr__(self, "high_tasks", tuple(self.high_tasks))
 
     @property
     def all_tasks(self) -> list[Task]:
-        return self.high_tasks + [c for h in self.high_tasks for c in h.hidden_children]
+        return list(self.high_tasks) + [low for high in self.high_tasks for low in high.cluster]
 
 
-def make_instance(width=20, height=20, obstacles=frozenset(), depot=None,
-                  n_high=10, reveal_prob=0.5, cluster_size=4, cluster_radius=3,
+def make_instance(width=80, height=40, obstacles=frozenset(), depot=None,
+                  n_high=10, reveal_prob=0.6, max_cluster_size=6, cluster_radius=6,
                   seed=0) -> Instance:
-    """Random instance. Only cells reachable from the depot are used for tasks.
+    """Random coastline instance: a long strip whose bottom edge is the shore.
 
-    The depot defaults to the middle of the bottom edge of the area.
+    The coast is split into n_high equal sections along x, each with one sensor
+    (high-level task) near the middle of its section, so sensors are spread
+    along the coast. With probability reveal_prob a sensor hides a cluster of
+    low-level tasks in its own section, within cluster_radius moves of it. The
+    cluster's size is random, from 1 to max_cluster_size (fewer if there are
+    not enough free cells nearby). The depot defaults to the middle of the shore. Only cells
+    reachable from the depot are used.
     """
     rng = random.Random(seed)
     if depot is None:
         depot = (width // 2, 0)
     grid = Grid(width, height, obstacles)
+    if not grid.free(depot):
+        raise ValueError(f"depot {depot} is outside the grid or on an obstacle")
+    if n_high < 1:
+        raise ValueError("n_high must be at least 1")
+    if max_cluster_size < 1:
+        raise ValueError("max_cluster_size must be at least 1")
+    if n_high > width:
+        raise ValueError(f"cannot fit {n_high} coast sections in width {width}")
     reachable = sorted(c for c in grid.distances_from(depot) if c != depot)
-    if n_high > len(reachable):
-        raise ValueError("more high-level tasks than reachable cells")
 
-    high_cells = rng.sample(reachable, n_high)
-    taken = set(high_cells)
-    high, next_id = [], 0
-    for pos in high_cells:
-        h = Task(next_id, pos, "H", release=0)
-        next_id += 1
+    high, next_id = [], n_high
+    for high_id in range(n_high):
+        # This sensor's section of the coast: columns [lo, hi).
+        lo, hi = high_id * width // n_high, (high_id + 1) * width // n_high
+        section = [c for c in reachable if lo <= c[0] < hi]
+        margin = (hi - lo) // 4
+        middle = [c for c in section if lo + margin <= c[0] < hi - margin]
+        if not middle:
+            raise ValueError(f"no reachable cell for sensor {high_id} in columns {lo}-{hi - 1}")
+        pos = rng.choice(middle)
+
+        cluster = []
         if rng.random() < reveal_prob:
-            near = [c for c in reachable
-                    if c not in taken and abs(c[0] - pos[0]) + abs(c[1] - pos[1]) <= cluster_radius]
-            for c in rng.sample(near, min(cluster_size, len(near))):
-                h.hidden_children.append(Task(next_id, c, "L"))
-                taken.add(c)
+            moves_from_pos = grid.distances_from(pos)
+            near = [c for c in section if c != pos and moves_from_pos[c] <= cluster_radius]
+            size = rng.randint(1, max_cluster_size)
+            for c in rng.sample(near, min(size, len(near))):
+                cluster.append(Task(next_id, c, "L"))
                 next_id += 1
-        high.append(h)
+        high.append(Task(high_id, pos, "H", tuple(cluster)))
     return Instance(grid, depot, high)

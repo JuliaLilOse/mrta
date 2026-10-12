@@ -1,4 +1,4 @@
-"""Sweep lambda for both policies over several random instances.
+"""Sweep lambda for every algorithm over several random instances.
 
 Writes results/sweep.csv and results/tradeoff.png (mean energy vs mean wait,
 one point per lambda, one line per algorithm).
@@ -8,41 +8,52 @@ one point per lambda, one line per algorithm).
 """
 import argparse
 import csv
+import inspect
 import os
 import statistics
 
-from mrta import ALGORITHMS, make_instance, run
+from mrta import ALGORITHMS, LAMBDAS, make_instance, run
 
-# lambda = cost of one cell of travel, in time steps of waiting (log-spaced)
-LAMBDAS = [0, 1, 3, 10, 30, 100]
-
-# Categorical slots 1-2 of the reference palette; text stays in neutral ink.
+# One color per algorithm; text stays in neutral ink.
 SERIES_COLORS = ["#2a78d6", "#eb6834", "#1f9e6e", "#8a5cd1", "#c8a400", "#d6457a"]
 SURFACE, TEXT, TEXT_2, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#e4e3df"
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--seeds", type=int, default=10)
-    ap.add_argument("--robots", type=int, default=4)
-    ap.add_argument("--high", type=int, default=12)
-    ap.add_argument("--reveal-prob", type=float, default=0.6)
-    ap.add_argument("--cluster-size", type=int, default=4)
-    ap.add_argument("--horizon", type=int, default=1000)
-    ap.add_argument("--out", default="results")
+    # Scenario options default to make_instance's own defaults.
+    defaults = {name: p.default for name, p in inspect.signature(make_instance).parameters.items()}
+    ap = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    ap.add_argument("--seeds", type=int, default=10, help="number of random scenarios")
+    ap.add_argument("--robots", type=int, default=4, help="number of robots m")
+    ap.add_argument("--width", type=int, default=defaults["width"], help="grid width (length of the coast)")
+    ap.add_argument("--height", type=int, default=defaults["height"], help="grid height")
+    ap.add_argument("--high", type=int, default=defaults["n_high"], help="number of sensors (high-level tasks)")
+    ap.add_argument("--reveal-prob", type=float, default=defaults["reveal_prob"],
+                    help="chance a sensor hides a cluster")
+    ap.add_argument("--max-cluster-size", type=int, default=defaults["max_cluster_size"],
+                    help="largest cluster; each cluster has a random size from 1 to this")
+    ap.add_argument("--cluster-radius", type=int, default=defaults["cluster_radius"],
+                    help="max moves from a sensor to its low-level tasks")
+    ap.add_argument("--horizon", type=int, default=1000, help="time at which the simulation stops")
+    ap.add_argument("--out", default="results", help="output folder")
     ap.add_argument("--algorithm", nargs="+", choices=list(ALGORITHMS), default=list(ALGORITHMS),
-                    help="algorithm(s) to run (default: all)")
+                    help="algorithm(s) to run")
     args = ap.parse_args()
+    if args.seeds < 1:
+        ap.error("--seeds must be at least 1")
     os.makedirs(args.out, exist_ok=True)
 
+    scenario = dict(width=args.width, height=args.height, n_high=args.high,
+                    reveal_prob=args.reveal_prob, max_cluster_size=args.max_cluster_size,
+                    cluster_radius=args.cluster_radius)
     rows = []
     for seed in range(args.seeds):
-        inst = make_instance(n_high=args.high, reveal_prob=args.reveal_prob,
-                             cluster_size=args.cluster_size, seed=seed)
+        inst = make_instance(seed=seed, **scenario)
         for algo in args.algorithm:
             for lam in LAMBDAS:
-                r = run(inst, m=args.robots, lam=lam, T=args.horizon, algorithm=algo)
-                rows.append(dict(seed=seed, algorithm=algo, lam=lam, objective=r.objective,
+                r = run(inst, m=args.robots, lam=lam, horizon=args.horizon, algorithm=algo)
+                rows.append(dict(**scenario, robots=args.robots, horizon=args.horizon,
+                                 seed=seed, algorithm=algo, lam=lam, objective=r.objective,
                                  total_wait=r.total_wait, mean_wait=r.mean_wait,
                                  energy=r.energy, served=r.served, known=r.known,
                                  makespan=r.makespan, mission_end=r.mission_end, replans=r.replans,
@@ -92,7 +103,7 @@ def plot(summary, path, args):
                     textcoords="offset points", color=TEXT_2, fontsize=8)
 
     ax.set_xlabel("Fleet energy per instance (moves, mean)", color=TEXT_2)
-    ax.set_ylabel("Mean task wait (steps, mean)", color=TEXT_2)
+    ax.set_ylabel("Mean task wait (time units, mean)", color=TEXT_2)
     ax.set_title(f"Wait vs energy across λ  ·  {args.robots} robots, {args.seeds} instances",
                  color=TEXT, loc="left", fontsize=11)
     ax.grid(color=GRID, linewidth=0.8)

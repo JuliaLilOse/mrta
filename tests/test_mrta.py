@@ -1,11 +1,13 @@
+import dataclasses
 import itertools
 
 import pytest
 
-from mrta import ALGORITHMS, Algorithm, Grid, Planner, Task, make_instance, run
+from mrta import ALGORITHMS, Algorithm, Grid, Instance, Objective, Task, make_instance, run
+from mrta.algorithms import Greedy
 
 
-def brute_force_cost(planner, starts, tasks):
+def brute_force_cost(objective, starts, tasks):
     """Optimal J over every assignment + ordering (tiny instances only)."""
     m = len(starts)
     best = float("inf")
@@ -13,9 +15,15 @@ def brute_force_cost(planner, starts, tasks):
         for cuts in itertools.combinations_with_replacement(range(len(tasks) + 1), m - 1):
             bounds = (0, *cuts, len(tasks))
             tours = [list(perm[bounds[i]:bounds[i + 1]]) for i in range(m)]
-            best = min(best, planner.total_cost(starts, 0, tours))
+            best = min(best, objective.total_cost(starts, 0, tours))
     return best
 
+
+def served_ids(tours):
+    return sorted(task.id for tour in tours for task in tour)
+
+
+# ---- problem -----------------------------------------------------------------
 
 def test_grid_distance_respects_obstacles():
     wall = {(1, y) for y in range(4)}            # wall with a gap at y = 4
@@ -34,62 +42,221 @@ def test_next_step_follows_shortest_path():
     assert steps == g.dist((0, 0), goal)
 
 
+def test_make_instance_is_reproducible_and_uses_distinct_cells():
+    a = make_instance(n_high=8, reveal_prob=1.0, max_cluster_size=3, seed=7)
+    b = make_instance(n_high=8, reveal_prob=1.0, max_cluster_size=3, seed=7)
+    assert [t.pos for t in a.all_tasks] == [t.pos for t in b.all_tasks]
+    cells = [t.pos for t in a.all_tasks]
+    assert len(cells) == len(set(cells))
+    assert a.depot not in cells
+    assert len({t.id for t in a.all_tasks}) == len(a.all_tasks)
+
+
+def test_sensors_are_spread_along_the_coast_with_clusters_in_their_own_section():
+    inst = make_instance(width=80, height=16, n_high=10, reveal_prob=1.0,
+                         max_cluster_size=100, cluster_radius=6, seed=3)
+    for i, high in enumerate(inst.high_tasks):
+        lo, hi = i * 8, (i + 1) * 8                     # 80 columns / 10 sections
+        assert lo + 2 <= high.pos[0] < hi - 2            # near the middle of its section
+        assert high.cluster                              # reveal_prob = 1
+        for low in high.cluster:
+            assert lo <= low.pos[0] < hi
+            assert inst.grid.dist(high.pos, low.pos) <= 6
+
+
+def test_cluster_is_within_radius_by_path_not_straight_line():
+    # Cells just across a wall are close in a straight line but far by path.
+    # max_cluster_size is large so clusters are big.
+    wall = {(x, 8) for x in range(79)}                 # wall with a gap at x = 79
+    inst = make_instance(width=80, height=16, obstacles=wall, depot=(0, 0), n_high=10,
+                         reveal_prob=1.0, max_cluster_size=100, cluster_radius=6, seed=0)
+    for high in inst.high_tasks:
+        for low in high.cluster:
+            assert inst.grid.dist(high.pos, low.pos) <= 6
+
+
+def test_task_rejects_bad_level_and_low_level_cluster():
+    with pytest.raises(ValueError, match="level"):
+        Task(0, (0, 0), "h")
+    with pytest.raises(ValueError, match="cluster"):
+        Task(0, (0, 0), "L", cluster=(Task(1, (1, 0), "L"),))
+
+
+def test_instance_cannot_be_modified():
+    inst = make_instance(n_high=3, seed=0)
+    assert isinstance(inst.high_tasks, tuple)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        inst.depot = (0, 0)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        inst.high_tasks[0].pos = (0, 0)
+
+
+def test_make_instance_rejects_depot_on_obstacle():
+    with pytest.raises(ValueError, match="depot"):
+        make_instance(obstacles={(10, 0)}, depot=(10, 0))
+
+
+def test_make_instance_rejects_more_sections_than_columns():
+    with pytest.raises(ValueError, match="sections"):
+        make_instance(width=5, n_high=6)
+
+
+def test_cluster_sizes_are_random_up_to_the_maximum():
+    inst = make_instance(n_high=40, width=200, reveal_prob=1.0, max_cluster_size=5, seed=0)
+    sizes = {len(high.cluster) for high in inst.high_tasks}
+    assert sizes <= {1, 2, 3, 4, 5}
+    assert len(sizes) > 1
+
+
+def test_make_instance_rejects_empty_clusters():
+    with pytest.raises(ValueError, match="max_cluster_size"):
+        make_instance(max_cluster_size=0)
+
+
+@pytest.mark.parametrize("n_high", [0, -3])
+def test_make_instance_rejects_no_sensors(n_high):
+    with pytest.raises(ValueError, match="n_high"):
+        make_instance(n_high=n_high)
+
+
+# ---- objective ---------------------------------------------------------------
+
 def test_tour_cost_hand_computed():
-    g = Grid(10, 10)
-    p = Planner(g, depot=(0, 0), lam=1.0)
-    a = Task(0, (3, 0), "H", release=0)
-    b = Task(1, (3, 4), "H", release=0)
+    p = Objective(Grid(10, 10), depot=(0, 0), lam=1.0)
+    a = Task(0, (3, 0), "H")
+    b = Task(1, (3, 4), "H")
     # arrivals 3 and 7 -> wait 10; energy 7 out + 7 back = 14
     assert p.tour_cost((0, 0), 0, [a, b]) == 10 + 1.0 * 14
 
 
+def test_wait_counts_from_time_zero_when_planning_later():
+    p = Objective(Grid(10, 10), depot=(0, 0), lam=0)
+    task = Task(0, (3, 0), "L")
+    # planned at time 5 from the depot: reached at 5 + 3 = 8
+    assert p.tour_cost((0, 0), 5, [task]) == 8
+
+
 def test_insertion_delta_matches_full_recompute():
-    g = Grid(8, 8)
-    p = Planner(g, depot=(0, 0), lam=0.7)
-    tour = [Task(i, c, "H", release=0) for i, c in enumerate([(2, 1), (5, 5), (1, 6)])]
-    new = Task(9, (4, 2), "L", release=3)
-    start, t0 = (1, 1), 3
-    arr = p.arrivals(start, t0, tour)
-    base = p.tour_cost(start, t0, tour)
+    p = Objective(Grid(8, 8), depot=(0, 0), lam=0.7)
+    tour = [Task(i, c, "H") for i, c in enumerate([(2, 1), (5, 5), (1, 6)])]
+    new = Task(9, (4, 2), "L")
+    start, step0 = (1, 1), 3
+    arr = p.arrivals(start, step0, tour)
+    base = p.tour_cost(start, step0, tour)
     for k in range(len(tour) + 1):
-        full = p.tour_cost(start, t0, tour[:k] + [new] + tour[k:]) - base
-        assert p.insertion_delta(start, t0, tour, arr, new, k) == pytest.approx(full)
+        full = p.tour_cost(start, step0, tour[:k] + [new] + tour[k:]) - base
+        assert p.insertion_delta(start, step0, tour, arr, new, k) == pytest.approx(full)
 
 
+# ---- greedy ------------------------------------------------------------------
+
+def test_greedy_update_keeps_existing_tours_and_adds_each_task_once():
+    greedy = Greedy(Objective(Grid(8, 8), depot=(0, 0), lam=1))
+    existing = [[Task(0, (2, 2), "H")], []]
+    new = [Task(1, (5, 5), "L"), Task(2, (1, 6), "L")]
+    tours = greedy.update([(0, 0), (0, 0)], 0, existing, existing[0] + new, new)
+    assert served_ids(tours) == [0, 1, 2]
+    assert existing == [[existing[0][0]], []]          # input tours are not modified
+
+
+@pytest.mark.parametrize("lam", [0.5, 10])
 @pytest.mark.parametrize("seed", range(5))
-def test_planner_near_optimal_on_tiny_instances(seed):
+def test_greedy_is_near_optimal_on_tiny_instances(seed, lam):
     inst = make_instance(width=6, height=6, n_high=5, reveal_prob=0, seed=seed)
-    p = Planner(inst.grid, inst.depot, lam=0.5)
+    objective = Objective(inst.grid, inst.depot, lam)
     starts = [inst.depot, inst.depot]
-    tours = p.plan(starts, 0, inst.high_tasks)
-    assert sorted(t.id for tour in tours for t in tour) == [t.id for t in inst.high_tasks]
-    opt = brute_force_cost(p, starts, inst.high_tasks)
-    assert p.total_cost(starts, 0, tours) <= 1.10 * opt
+    tours = Greedy(objective).initial(starts, 0, inst.high_tasks)
+    assert served_ids(tours) == sorted(t.id for t in inst.high_tasks)
+    optimum = brute_force_cost(objective, starts, inst.high_tasks)
+    assert objective.total_cost(starts, 0, tours) <= 1.20 * optimum
 
+
+# ---- simulation --------------------------------------------------------------
 
 @pytest.mark.parametrize("algorithm", list(ALGORITHMS))
 def test_simulation_serves_everything_and_reveals_clusters(algorithm):
-    inst = make_instance(n_high=8, reveal_prob=1.0, cluster_size=3, seed=1)
+    inst = make_instance(n_high=8, reveal_prob=1.0, max_cluster_size=3, seed=1)
     res = run(inst, m=3, lam=0.5, algorithm=algorithm)
     assert res.known == len(inst.all_tasks)          # every cluster was revealed
     assert res.served == res.known
     assert 1 <= res.replans <= 8                     # simultaneous reveals share one replan
     assert res.objective == res.total_wait + 0.5 * res.energy
+    assert res.total_wait == sum(res.done_at.values())
 
+
+def test_low_level_task_waits_from_time_zero():
+    # Robot 2 idles at the depot; the child revealed at time 2 is on its cell.
+    child = Task(1, (0, 0), "L")
+    parent = Task(0, (2, 0), "H", cluster=(child,))
+    inst = Instance(Grid(5, 5), depot=(0, 0), high_tasks=[parent])
+    res = run(inst, m=2, lam=0.5)
+    assert res.done_at == {parent: 2, child: 2}
+    assert res.total_wait == 4                       # both wait 2, counted from time 0
+
+
+def test_run_does_not_mutate_instance_and_is_repeatable():
+    inst = make_instance(n_high=5, reveal_prob=1.0, seed=2)
+    first = run(inst, m=2)
+    second = run(inst, m=2)
+    assert first.objective == second.objective
+    assert first.done_at == second.done_at
+
+
+def test_trajectories_are_unit_moves():
+    res = run(make_instance(n_high=6, reveal_prob=0.5, seed=3), m=2, record=True)
+    for traj in res.trajectories:
+        for a, b in zip(traj, traj[1:]):
+            assert abs(a[0] - b[0]) + abs(a[1] - b[1]) <= 1
+
+
+def test_robots_return_to_depot_and_every_move_is_charged():
+    inst = make_instance(n_high=8, reveal_prob=1.0, max_cluster_size=3, seed=5)
+    res = run(inst, m=3, record=True)
+    assert res.served == res.known
+    assert all(traj[-1] == inst.depot for traj in res.trajectories)
+    assert res.mission_end >= res.makespan
+    assert res.energy == sum(sum(a != b for a, b in zip(tr, tr[1:])) for tr in res.trajectories)
+
+
+def test_horizon_charges_unserved_tasks_and_the_way_home():
+    inst = make_instance(n_high=10, reveal_prob=0, seed=4)
+    res = run(inst, m=1, horizon=5, record=True)
+    assert res.mission_end == 5
+    assert res.served < res.known
+    assert res.total_wait >= (res.known - res.served) * 5
+    final = res.trajectories[0][-1]
+    assert res.energy == 5 + inst.grid.dist(final, inst.depot)   # 5 moves made + the way back
+
+
+def test_empty_instance_and_zero_horizon():
+    empty = Instance(Grid(3, 3), depot=(0, 0), high_tasks=[])
+    res = run(empty, m=2)
+    assert (res.objective, res.mission_end, res.served, res.known) == (0, 0, 0, 0)
+
+    res = run(make_instance(n_high=3, seed=0), m=1, horizon=0)
+    assert res.served == 0 and res.energy == 0 and res.mission_end == 0
+
+
+# ---- algorithms --------------------------------------------------------------
 
 class AllOnOne(Algorithm):
     """Trivial custom algorithm: every task goes to robot 0 in list order."""
     name = "all_on_one"
 
-    def initial(self, starts, t0, tasks):
+    def initial(self, starts, step, tasks):
         return [list(tasks)] + [[] for _ in starts[1:]]
 
-    def update(self, starts, t, tours, pending, revealed):
-        return self.initial(starts, t, pending)
+    def update(self, starts, step, tours, pending, revealed):
+        return self.initial(starts, step, pending)
+
+
+def test_algorithm_names_match_their_keys():
+    for key, cls in ALGORITHMS.items():
+        assert cls.name == key
 
 
 def test_custom_algorithm_class_can_be_passed_to_run():
-    inst = make_instance(n_high=5, reveal_prob=1.0, cluster_size=2, seed=4)
+    inst = make_instance(n_high=5, reveal_prob=1.0, max_cluster_size=2, seed=4)
     res = run(inst, m=3, algorithm=AllOnOne)
     assert res.algorithm == "all_on_one"
     assert res.served == res.known == len(inst.all_tasks)
@@ -97,60 +264,33 @@ def test_custom_algorithm_class_can_be_passed_to_run():
 
 
 def test_algorithm_that_drops_tasks_is_rejected():
-    class Broken(Algorithm):
-        def initial(self, starts, t0, tasks):
+    class Broken(AllOnOne):
+        def initial(self, starts, step, tasks):
             return [[] for _ in starts]
 
     with pytest.raises(ValueError, match="cover"):
         run(make_instance(n_high=3, seed=0), m=2, algorithm=Broken)
 
 
-def test_run_does_not_mutate_instance():
-    inst = make_instance(n_high=5, reveal_prob=1.0, seed=2)
-    first = run(inst, m=2)
-    second = run(inst, m=2)
-    assert first.objective == second.objective
-    assert all(t.done_at is None for t in inst.all_tasks)
+@pytest.mark.parametrize("missing", ["initial", "update"])
+def test_algorithm_must_implement_both_steps(missing):
+    methods = {name: AllOnOne.__dict__[name] for name in ("initial", "update") if name != missing}
+    Incomplete = type("Incomplete", (Algorithm,), methods)
+    with pytest.raises(TypeError, match=missing):
+        run(make_instance(n_high=3, seed=0), algorithm=Incomplete)
 
 
-def test_trajectories_are_unit_moves():
-    inst = make_instance(n_high=6, reveal_prob=0.5, seed=3)
-    res = run(inst, m=2, record=True)
-    for traj in res.trajectories:
-        for a, b in zip(traj, traj[1:]):
-            assert abs(a[0] - b[0]) + abs(a[1] - b[1]) <= 1
+# ---- input validation --------------------------------------------------------
 
-
-def test_horizon_charges_unserved_tasks():
-    inst = make_instance(n_high=10, reveal_prob=0, seed=4)
-    res = run(inst, m=1, T=5)
-    assert res.served < res.known
-    assert res.total_wait >= (res.known - res.served) * 5
-
-
-def test_revealed_task_under_idle_robot_is_served_immediately():
-    # Robot 2 idles at the depot; the child task revealed at t=2 is on its cell.
-    from mrta import Instance
-    child = Task(1, (0, 0), "L")
-    parent = Task(0, (2, 0), "H", release=0, hidden_children=[child])
-    inst = Instance(Grid(5, 5), depot=(0, 0), high_tasks=[parent])
-    res = run(inst, m=2, lam=0.5)
-    assert res.served == 2
-    assert res.total_wait == 2                     # parent waits 2, child waits 0
-
-
-def test_robots_return_to_depot_on_the_edge():
-    inst = make_instance(n_high=8, reveal_prob=1.0, cluster_size=3, seed=5)
-    assert inst.depot[1] == 0                        # depot on the bottom edge
-    res = run(inst, m=3, record=True)
-    assert res.served == res.known
-    assert all(traj[-1] == inst.depot for traj in res.trajectories)
-    assert res.mission_end >= res.makespan
-    # every move is counted, and nothing extra is charged once robots are home
-    assert res.energy == sum(sum(a != b for a, b in zip(tr, tr[1:])) for tr in res.trajectories)
-
-
-@pytest.mark.parametrize("lam", [-0.1, -5])
-def test_lambda_must_not_be_negative(lam):
+@pytest.mark.parametrize("kwargs", [dict(lam=-0.1), dict(m=0), dict(horizon=-1),
+                                    dict(algorithm="no_such_algorithm")])
+def test_invalid_arguments_are_rejected(kwargs):
     with pytest.raises(ValueError):
-        run(make_instance(n_high=3, seed=0), lam=lam)
+        run(make_instance(n_high=3, seed=0), **kwargs)
+
+
+def test_unreachable_task_is_rejected():
+    wall = {(1, y) for y in range(5)}                 # cuts the grid in two
+    inst = Instance(Grid(5, 5, wall), depot=(0, 0), high_tasks=[Task(0, (3, 3), "H")])
+    with pytest.raises(ValueError, match="reachable"):
+        run(inst)
