@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 
 from .algorithms import ALGORITHMS, Algorithm
-from .objective import Objective
+from .objective import Objective, Tours
 from .problem import Cell, Instance, Task
 
 # λ values compared by the sweep and offered in the GUI: the cost of one cell of
@@ -41,7 +41,10 @@ class Result:
     replans: int              # number of step-3a updates
     plan_seconds: float       # wall-clock time spent in the algorithm
     done_at: dict[Task, int] = field(repr=False, default_factory=dict)   # service time per served task
+    # Only filled with record=True: each robot's cell at every time step, and
+    # every plan made (step 1a, then each 3a) as (time, tours).
     trajectories: list[list[Cell]] = field(repr=False, default_factory=list)
+    plans: list[tuple[int, Tours]] = field(repr=False, default_factory=list)
 
     @property
     def mean_wait(self) -> float:
@@ -62,11 +65,14 @@ def run(instance: Instance, m: int = 4, lam: float = 1, horizon: int = 1000,
     pending: list[Task] = list(known)
     done_at: dict[Task, int] = {}
     trajectories = [[depot] for _ in range(m)] if record else []
+    plans: list[tuple[int, Tours]] = []
 
     clock = time.perf_counter()
     tours = algo.initial(list(pos), 0, list(pending))                     # 1a
     plan_seconds = time.perf_counter() - clock
     _check_tours(algo, tours, pending, m)
+    if record:
+        plans.append((0, [list(tour) for tour in tours]))
     replans = 0
 
     for step in range(horizon + 1):                                       # 2
@@ -80,6 +86,8 @@ def run(instance: Instance, m: int = 4, lam: float = 1, horizon: int = 1000,
                                 list(pending), list(revealed))
             plan_seconds += time.perf_counter() - clock
             _check_tours(algo, tours, pending, m)
+            if record:
+                plans.append((step, [list(tour) for tour in tours]))
             replans += 1
 
         mission_end = step
@@ -106,7 +114,7 @@ def run(instance: Instance, m: int = 4, lam: float = 1, horizon: int = 1000,
         served=len(done_at), known=len(known),
         makespan=max(done_at.values(), default=0), mission_end=mission_end,
         replans=replans, plan_seconds=plan_seconds,
-        done_at=done_at, trajectories=trajectories,
+        done_at=done_at, trajectories=trajectories, plans=plans,
     )
 
 

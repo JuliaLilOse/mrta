@@ -202,6 +202,17 @@ def test_run_does_not_mutate_instance_and_is_repeatable():
     assert first.done_at == second.done_at
 
 
+def test_record_keeps_every_plan():
+    inst = make_instance(n_high=6, reveal_prob=1.0, max_cluster_size=3, seed=2)
+    res = run(inst, m=2, record=True)
+    assert len(res.plans) == res.replans + 1               # initial plan + every replan
+    assert res.plans[0][0] == 0
+    assert [made for made, _ in res.plans] == sorted(made for made, _ in res.plans)
+    first_tours = res.plans[0][1]
+    assert sorted(task.id for tour in first_tours for task in tour) == list(range(6))
+    assert run(inst, m=2).plans == []                      # nothing kept without record
+
+
 def test_trajectories_are_unit_moves():
     res = run(make_instance(n_high=6, reveal_prob=0.5, seed=3), m=2, record=True)
     for traj in res.trajectories:

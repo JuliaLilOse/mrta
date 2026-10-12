@@ -1,116 +1,175 @@
 """Interactive viewer: run one instance and watch the robots serve it.
 
-    python -m scripts.gui                       # pick the algorithm in the window
-    python -m scripts.gui --algorithm greedy    # fix the algorithm before starting
+    python -m scripts.gui                       # algorithm chosen in the window
+    python -m scripts.gui --algorithm greedy    # start with this algorithm
 
-1 time unit = the time a robot needs to move one grid cell.
-Changing any setting reruns the simulation.
+A Tkinter window with the map (matplotlib) in the middle, time controls on top,
+each robot's current tour and the mission stats on the right, and the settings
+below.
+1 time unit = the time a robot needs to move one grid cell. Changing a setting
+reruns the mission. Keys: space = play/pause, ← / → = step, Home = reset.
 """
 import argparse
+import tkinter as tk
+import tkinter.font as tkfont
+from tkinter import ttk
 
-import matplotlib.pyplot as plt
+import matplotlib
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.collections import LineCollection
+from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
-from matplotlib.widgets import Button, RadioButtons, Slider
+from matplotlib.patches import Rectangle
 
 from mrta import ALGORITHMS, LAMBDAS, make_instance, run
 
 HORIZON = 1000
 STEPS_PER_SECOND = 10   # playback speed
 TRAIL = 12              # time units of path drawn behind each robot
+PANEL_WIDTH = 350       # pixels; width of the side panel
+TOUR_WRAP = 270         # pixels; longer tours in the side panel wrap onto more lines
 
-ROBOT_COLORS = plt.get_cmap("tab10").colors
-HIGH_COLOR, LOW_COLOR, DONE_COLOR, MUTED = "#2a78d6", "#eb6834", "#b8b7b2", "#52514e"
+# One colour per robot, colour-blind-safe: Okabe-Ito without its yellow (hard to see
+# on white) and black (used for sensors), plus wine and olive from Paul Tol's palette.
+ROBOT_COLORS = ["#0072B2", "#E69F00", "#009E73", "#D55E00",
+                "#CC79A7", "#56B4E9", "#882255", "#999933"]
+INK, MUTED, FAINT, GRID_LINE = "#111111", "#666666", "#bbbbbb", "#ececec"
+SERIF = ["Times New Roman", "Times", "DejaVu Serif"]
+
+matplotlib.rcParams.update({"font.family": "serif", "font.serif": SERIF,
+                            "mathtext.fontset": "stix"})
 
 
 class Viewer:
-    def __init__(self, algorithm: str | None = None):
-        self.fig = plt.figure(figsize=(13, 8.5))
-        self.fig.canvas.manager.set_window_title("MRTA simulator")
-        self.ax = self.fig.add_axes([0.02, 0.42, 0.96, 0.54])
+    def __init__(self, root: tk.Tk, algorithm: str | None = None):
+        self.root = root
+        root.title("MRTA simulator")
+        family = next((f for f in SERIF if f in tkfont.families()), "TkDefaultFont")
+        self.font = (family, 13)
+        self.bold = (family, 13, "bold")
+        self.small = (family, 11)
+        ttk.Style().configure(".", font=self.font)
 
-        # Numbers (as of the current time; at the end they are the final result)
-        self.fig.text(0.05, 0.24, "Mission so far", fontsize=14, weight="bold", va="top")
-        self.stats = {}
-        for i, (key, label) in enumerate([("tasks", "Tasks visited"), ("wait", "Total wait"),
-                                          ("dist", "Distance travelled"), ("J", "Score J")]):
-            y = 0.195 - i * 0.04
-            self.fig.text(0.05, y, label, fontsize=12, color=MUTED, va="top")
-            self.stats[key] = self.fig.text(0.22, y, "", fontsize=12, weight="bold", va="top")
-        self.fig.text(0.05, 0.028, "J = total wait + λ × distance   (lower is better)",
-                      fontsize=10, color=MUTED, va="top")
-
-        # Settings
-        self.fig.text(0.52, 0.24, "Settings", fontsize=14, weight="bold", va="top")
-        self.fig.text(0.52, 0.19, "Algorithm:", fontsize=11, color=MUTED, va="top")
-        self.algorithm = algorithm
-        self.picker = None
-        if algorithm is None:
-            self.picker = RadioButtons(self.fig.add_axes([0.60, 0.13, 0.25, 0.07], frameon=False),
-                                       list(ALGORITHMS))
-            for label in self.picker.labels:
-                label.set_fontsize(11)
-        else:
-            self.fig.text(0.60, 0.19, algorithm, fontsize=11, weight="bold", va="top")
-        # The slider picks an index into LAMBDAS so the log-spaced values are evenly spread.
-        self.lam = Slider(self.fig.add_axes([0.60, 0.10, 0.30, 0.022]), "λ", 0, len(LAMBDAS) - 1,
-                          valinit=LAMBDAS.index(1), valstep=1)
-        self.lam.valtext.set_text(f"{self.lam_value:g}")
-        self.lam.on_changed(lambda _: self.lam.valtext.set_text(f"{self.lam_value:g}"))
-        self.robots = Slider(self.fig.add_axes([0.60, 0.06, 0.30, 0.022]), "robots", 1, 8,
-                             valinit=4, valstep=1)
-        self.seed = Slider(self.fig.add_axes([0.60, 0.02, 0.30, 0.022]), "scenario", 0, 50,
-                           valinit=0, valstep=1)
-
-        # Playback
-        self.time = Slider(self.fig.add_axes([0.08, 0.335, 0.84, 0.025]), "time", 0, 1,
-                           valinit=0, valstep=1)
-        self.play_btn = Button(self.fig.add_axes([0.08, 0.275, 0.08, 0.04]), "Play")
-        self.reset_btn = Button(self.fig.add_axes([0.17, 0.275, 0.08, 0.04]), "Reset")
-
-        # Rerun once the user stops dragging, not on every slider movement.
-        self.rerun_timer = self.fig.canvas.new_timer(interval=250)
-        self.rerun_timer.single_shot = True
-        self.rerun_timer.add_callback(self.rerun)
-        for w in (self.lam, self.robots, self.seed):
-            w.on_changed(lambda _: self.schedule_rerun())
-        if self.picker is not None:
-            self.picker.on_clicked(lambda _: self.rerun())
-        self.time.on_changed(lambda _: self.draw())
-        self.play_btn.on_clicked(lambda _: self.toggle())
-        self.reset_btn.on_clicked(lambda _: self.time.set_val(0))
-
+        self.step = 0
         self.playing = False
-        # Only advance once the previous frame is on screen, so frames never pile up.
-        self.frame_pending = False
-        self.fig.canvas.mpl_connect("draw_event", lambda _: setattr(self, "frame_pending", False))
-        self.timer = self.fig.canvas.new_timer(interval=1000 // STEPS_PER_SECOND)
-        self.timer.add_callback(self.tick)
-        self.timer.start()
+        self.algorithm = tk.StringVar(value=algorithm or next(iter(ALGORITHMS)))
+        self.lam = tk.StringVar(value="1")
+        self.robots = tk.IntVar(value=4)
+        self.seed = tk.IntVar(value=0)
+
+        root.columnconfigure(0, weight=1)
+        root.columnconfigure(1, minsize=PANEL_WIDTH)        # fixed, so the map never shifts
+        root.rowconfigure(1, weight=1)
+        self.build_toolbar().grid(row=0, column=0, columnspan=2, sticky="ew", padx=12, pady=(10, 4))
+        self.build_map().grid(row=1, column=0, sticky="nsew", padx=(12, 6))
+        self.build_side_panel().grid(row=1, column=1, sticky="nsew", padx=(6, 12))
+        ttk.Separator(self.root).grid(row=2, column=0, columnspan=2, sticky="ew", padx=12, pady=(8, 0))
+        self.build_settings().grid(row=3, column=0, columnspan=2, sticky="ew", padx=12, pady=(6, 12))
+
+        root.bind("<space>", lambda _: self.toggle())
+        root.bind("<Left>", lambda _: self.step_by(-1))
+        root.bind("<Right>", lambda _: self.step_by(1))
+        root.bind("<Home>", lambda _: self.reset())
         self.rerun()
 
-    # --- simulation -------------------------------------------------------
-    @property
-    def lam_value(self):
-        return LAMBDAS[int(self.lam.val)]
+    # --- layout -------------------------------------------------------------
+    def build_toolbar(self):
+        bar = ttk.Frame(self.root)
+        self.play_btn = ttk.Button(bar, text="▶", width=3, command=self.toggle)
+        self.play_btn.pack(side="left")
+        ttk.Button(bar, text="⏮", width=3, command=self.reset).pack(side="left", padx=(4, 0))
+        self.time_label = ttk.Label(bar, width=17, font=self.bold)
+        self.time_label.pack(side="left", padx=(12, 0))
+        self.time_scale = ttk.Scale(bar, from_=0, to=1, command=self.on_scale)
+        self.time_scale.pack(side="left", fill="x", expand=True, padx=(12, 0))
+        return bar
 
-    def schedule_rerun(self):
-        self.rerun_timer.stop()
-        self.rerun_timer.start()
+    def build_map(self):
+        self.fig = Figure(figsize=(9, 5), facecolor="white")
+        self.ax = self.fig.add_axes([0.01, 0.09, 0.98, 0.9])
+        self.canvas = FigureCanvasTkAgg(self.fig, master=self.root)
+        return self.canvas.get_tk_widget()
 
+    def build_side_panel(self):
+        """White panel beside the map: each robot's tour, then the mission stats."""
+        style = ttk.Style()
+        style.configure("Panel.TFrame", background="white")
+        style.configure("Panel.TLabel", background="white", foreground=INK)
+        style.configure("Muted.Panel.TLabel", foreground=MUTED, font=self.small)
+        style.configure("Title.Panel.TLabel", font=self.bold)
+
+        panel = ttk.Frame(self.root, style="Panel.TFrame", padding=(16, 12))
+        self.tour_title = self.section(panel, first=True)
+        # One row per robot, filled in by draw_tours; labels wrap and size themselves.
+        self.tour_rows = ttk.Frame(panel, style="Panel.TFrame")
+        self.tour_rows.pack(fill="x")
+        self.tour_labels = []
+        self.replan_label = ttk.Label(panel, style="Muted.Panel.TLabel", justify="left")
+        self.replan_label.pack(anchor="w", pady=(6, 0))
+
+        self.stats_title = self.section(panel)
+        table = ttk.Frame(panel, style="Panel.TFrame")
+        table.pack(fill="x")
+        self.stats = {}
+        # Wait and distance are the two sums in the objective, so they carry its symbols.
+        for row, (key, name) in enumerate([("served", "Tasks served"), ("wait", "Wait (Σw)"),
+                                           ("dist", "Distance (Σe)"),
+                                           ("J", "Objective (J)"), ("replans", "Replans")]):
+            ttk.Label(table, text=name, style="Panel.TLabel", foreground=MUTED).grid(
+                row=row, column=0, sticky="w", pady=1)
+            self.stats[key] = ttk.Label(table, style="Panel.TLabel")
+            self.stats[key].grid(row=row, column=1, sticky="w", padx=(16, 0), pady=1)
+        ttk.Label(panel, text="J = Σw + λΣe, the objective being minimised",
+                  style="Muted.Panel.TLabel").pack(anchor="w", pady=(6, 0))
+        return panel
+
+    def section(self, panel, first=False):
+        """A section heading with a thin rule under it; returns the heading label."""
+        title = ttk.Label(panel, style="Title.Panel.TLabel")
+        title.pack(anchor="w", pady=(0 if first else 20, 0))
+        ttk.Separator(panel).pack(fill="x", pady=(4, 8))
+        return title
+
+    def build_settings(self):
+        bar = ttk.Frame(self.root)
+        for label, widget in [
+            ("Algorithm", ttk.Combobox(bar, textvariable=self.algorithm, values=list(ALGORITHMS),
+                                       state="readonly", width=10)),
+            ("λ (weight on energy)", ttk.Combobox(bar, textvariable=self.lam, state="readonly",
+                                                  values=[f"{v:g}" for v in LAMBDAS], width=5)),
+            ("Robots", ttk.Spinbox(bar, textvariable=self.robots, from_=1, to=8, width=4,
+                                   command=self.rerun)),
+            ("Scenario", ttk.Spinbox(bar, textvariable=self.seed, from_=0, to=999, width=5,
+                                     command=self.rerun)),
+        ]:
+            ttk.Label(bar, text=label, foreground=MUTED).pack(side="left", padx=(0, 6))
+            widget.pack(side="left", padx=(0, 24))
+            widget.bind("<<ComboboxSelected>>", lambda _: self.rerun())
+            widget.bind("<Return>", lambda _: self.rerun())
+        return bar
+
+    # --- simulation ---------------------------------------------------------
     def rerun(self):
-        self.inst = make_instance(seed=int(self.seed.val))
-        self.res = run(self.inst, m=int(self.robots.val), lam=self.lam_value, horizon=HORIZON,
-                       algorithm=self.algorithm or self.picker.value_selected, record=True)
+        self.pause()
+        try:
+            m, seed = int(self.robots.get()), int(self.seed.get())
+        except (tk.TclError, ValueError):
+            return                                   # half-typed number; wait for a valid one
+        self.inst = make_instance(seed=seed)
+        self.res = run(self.inst, m=m, lam=float(self.lam.get()), horizon=HORIZON,
+                       algorithm=self.algorithm.get(), record=True)
         self.t_end = len(self.res.trajectories[0]) - 1
-        self.time.valmax = max(self.t_end, 1)
-        self.time.ax.set_xlim(0, self.time.valmax)
         self.setup_map()
-        if self.time.val > self.t_end:
-            self.time.set_val(self.t_end)   # triggers draw
-        else:
-            self.draw()
+        self.time_scale.configure(to=max(self.t_end, 1))
+        self.show(min(self.step, self.t_end))
 
+    def plan_at(self, step):
+        """The latest plan made at or before `step`: (time made, index, its tours)."""
+        index = max(i for i, (made, _) in enumerate(self.res.plans) if made <= step)
+        made, tours = self.res.plans[index]
+        return made, index, tours
+
+    # --- map ------------------------------------------------------------------
     def setup_map(self):
         ax, g = self.ax, self.inst.grid
         ax.clear()
@@ -119,99 +178,175 @@ class Viewer:
         ax.set_aspect("equal")
         ax.set_xticks([])
         ax.set_yticks([])
+        for spine in ax.spines.values():
+            spine.set_linewidth(0.8)
         # Grid lines as one collection: much faster to redraw than tick gridlines.
         x0, x1, y0, y1 = -0.5, g.width - 0.5, -0.5, g.height - 0.5
         lines = ([[(x - 0.5, y0), (x - 0.5, y1)] for x in range(g.width + 1)]
                  + [[(x0, y - 0.5), (x1, y - 0.5)] for y in range(g.height + 1)])
-        ax.add_collection(LineCollection(lines, colors="#e4e3df", linewidths=0.6, zorder=0))
+        ax.add_collection(LineCollection(lines, colors=GRID_LINE, linewidths=0.5, zorder=0))
         for (x, y) in g.obstacles:
-            ax.add_patch(plt.Rectangle((x - 0.5, y - 0.5), 1, 1, color=MUTED))
+            ax.add_patch(Rectangle((x - 0.5, y - 0.5), 1, 1, color=MUTED))
         dx, dy = self.inst.depot
-        ax.scatter([dx], [dy], marker="s", s=200, facecolor="none", edgecolor="black",
-                   linewidth=2, zorder=2)
+        ax.scatter([dx], [dy], marker="s", s=150, facecolor="none", edgecolor=INK,
+                   linewidth=1.5, zorder=2)
 
-        self.high_art = ax.scatter([], [], marker="s", s=70, zorder=3)
-        self.low_art = ax.scatter([], [], marker="o", s=45, zorder=3)
+        self.high_art = ax.scatter([], [], marker="s", s=40, zorder=3)
+        self.low_art = ax.scatter([], [], marker="o", s=28, zorder=3)
+        self.task_labels = {task: self.task_label(task, g) for task in self.inst.all_tasks}
         m = len(self.res.trajectories)
-        self.trails = [ax.plot([], [], color=ROBOT_COLORS[i % 10], linewidth=2, alpha=0.6,
-                               zorder=4)[0] for i in range(m)]
+        color = [ROBOT_COLORS[i % len(ROBOT_COLORS)] for i in range(m)]
+        self.plan_lines = [ax.plot([], [], color=color[i], linewidth=1, linestyle=(0, (3, 2)),
+                                   alpha=0.8, zorder=2)[0] for i in range(m)]
+        self.trails = [ax.plot([], [], color=color[i], linewidth=2, alpha=0.6, zorder=4)[0]
+                       for i in range(m)]
         start = [path[0] for path in self.res.trajectories]
-        self.robot_art = ax.scatter([p[0] for p in start], [p[1] for p in start], s=110,
-                                    c=[ROBOT_COLORS[i % 10] for i in range(m)],
-                                    edgecolors="white", linewidths=1.5, zorder=5)
-        self.title = ax.set_title("", fontsize=14, weight="bold", loc="left")
-        ax.text(1, 1.01, "1 time unit = 1 robot move", transform=ax.transAxes,
-                ha="right", va="bottom", fontsize=10, color=MUTED)
+        self.robot_art = ax.scatter([p[0] for p in start], [p[1] for p in start], s=70, c=color,
+                                    edgecolors="white", linewidths=1, zorder=5)
 
-        def key(marker, size, face, edge, width=1.5):
-            return Line2D([], [], linestyle="", marker=marker, markersize=size,
+        def key(marker, size, face, edge, style="", width=1.2):
+            return Line2D([], [], linestyle=style, marker=marker, markersize=size, color=edge,
                           markerfacecolor=face, markeredgecolor=edge, markeredgewidth=width)
-        ax.legend([key("s", 9, HIGH_COLOR, HIGH_COLOR), key("o", 8, LOW_COLOR, LOW_COLOR),
-                   key("s", 9, "none", DONE_COLOR), key("o", 12, ROBOT_COLORS[0], "white"),
-                   key("s", 13, "none", "black", 2)],
-                  ["sensor (T_H)", "adaptive sample (T_L)", "visited", "robot", "hub"],
-                  loc="upper center", bbox_to_anchor=(0.5, -0.02), ncol=5, frameon=False,
-                  fontsize=10, handletextpad=0.3, columnspacing=1.2)
+        ax.legend([key("s", 6, INK, INK), key("o", 5, MUTED, MUTED), key("s", 6, "none", FAINT),
+                   key("o", 7, ROBOT_COLORS[0], "white"),
+                   key("", 0, "none", ROBOT_COLORS[0], style=(0, (3, 2))),
+                   key("s", 9, "none", INK, width=1.5)],
+                  ["sensor ($T_H$)", "low-level task ($T_L$)", "served", "robot",
+                   "planned tour", "depot $D$"],
+                  loc="upper center", bbox_to_anchor=(0.5, -0.01), ncol=6, frameon=False,
+                  fontsize=11, handletextpad=0.4, columnspacing=1.4)
 
-    # --- drawing ----------------------------------------------------------
-    def draw(self):
-        step = int(self.time.val)
+    def task_label(self, task, g):
+        """Small id label beside a task, on whichever side keeps it inside the map."""
+        x, y = task.pos
+        right = x < g.width - 4
+        top = y < g.height - 2
+        return self.ax.text(x + (0.6 if right else -0.6), y + (0.4 if top else -0.4), label(task),
+                            ha="left" if right else "right", va="bottom" if top else "top",
+                            fontsize=7, color=MUTED, visible=False, zorder=3, clip_on=True)
+
+    # --- showing one time step --------------------------------------------------
+    def show(self, step):
+        self.step = step = max(0, min(step, self.t_end))
         res = self.res
-        # Service time of each task, if it was served by this step.
-        done_by = {task: at for task, at in res.done_at.items() if at <= step}
-        # T_H is known from the start; a T_L task once its parent has been visited.
+        served = {task for task, at in res.done_at.items() if at <= step}
+        # T_H is known from the start; a T_L task once its sensor has been served.
         known = list(self.inst.high_tasks)
-        known += [low for high in known if high in done_by for low in high.cluster]
-        for level, art, color in (("H", self.high_art, HIGH_COLOR), ("L", self.low_art, LOW_COLOR)):
-            shown = [task for task in known if task.level == level]
-            done = [task in done_by for task in shown]
-            art.set_offsets([k.pos for k in shown] or [[float("nan")] * 2])
-            art.set_facecolor(["none" if d else color for d in done] or [color])
-            art.set_edgecolor([DONE_COLOR if d else "white" for d in done] or [color])
+        known += [low for high in known if high in served for low in high.cluster]
+        made, index, tours = self.plan_at(step)
+        remaining = [[task for task in tour if task not in served] for tour in tours]
+        previous = {t for tour in res.plans[index - 1][1] for t in tour} if index else set()
+        inserted = {t for tour in tours for t in tour} - previous if index else set()
 
-        for i, path in enumerate(res.trajectories):
-            seg = path[max(0, step - TRAIL): step + 1]
-            self.trails[i].set_data([p[0] for p in seg], [p[1] for p in seg])
-        self.robot_art.set_offsets([path[step] for path in res.trajectories])
+        self.draw_map(step, known, served, remaining)
+        self.draw_tours(step, remaining, inserted, made, index)
 
         # Same definitions as the objective in mrta/sim.py, evaluated up to this step.
-        visited = len(done_by)
-        wait = sum(done_by.get(task, step) for task in known)
+        wait = sum(res.done_at[t] if t in served else step for t in known)
         dist = sum(sum(a != b for a, b in zip(p[:step], p[1:step + 1])) for p in res.trajectories)
-        self.stats["tasks"].set_text(f"{visited} of {len(known)}")
-        self.stats["wait"].set_text(f"{wait}")
-        self.stats["dist"].set_text(f"{dist} cells")
-        self.stats["J"].set_text(f"{wait + res.lam * dist:.1f}")
+        self.stats_title.configure(text=f"Mission up to time {step}")
+        self.stats["served"].configure(text=f"{len(served)} / {len(known)}")
+        self.stats["wait"].configure(text=f"{wait} time units")
+        self.stats["dist"].configure(text=f"{dist} cells")
+        self.stats["J"].configure(text=f"{wait} + {res.lam:g} × {dist} = {wait + res.lam * dist:g}")
+        self.stats["replans"].configure(text=f"{index}")
+        done = "  (end)" if step == self.t_end else ""
+        self.time_label.configure(text=f"Time: {step} / {self.t_end}{done}")
+        if round(float(self.time_scale.get())) != step:
+            self.time_scale.set(step)
 
-        done = "   (mission complete)" if step == self.t_end else ""
-        self.title.set_text(f"Time: {step}{done}")
-        self.fig.canvas.draw_idle()
+    def draw_map(self, step, known, served, remaining):
+        for level, art, color in (("H", self.high_art, INK), ("L", self.low_art, MUTED)):
+            shown = [task for task in known if task.level == level]
+            art.set_offsets([t.pos for t in shown] or [[float("nan")] * 2])
+            art.set_facecolor(["none" if t in served else color for t in shown] or [color])
+            art.set_edgecolor([FAINT if t in served else color for t in shown] or [color])
+        known_set = set(known)
+        for task, text in self.task_labels.items():
+            text.set_visible(task in known_set and task not in served)
 
-    # --- playback ---------------------------------------------------------
+        for i, path in enumerate(self.res.trajectories):
+            seg = path[max(0, step - TRAIL): step + 1]
+            self.trails[i].set_data([p[0] for p in seg], [p[1] for p in seg])
+            plan = [path[step]] + [task.pos for task in remaining[i]]
+            self.plan_lines[i].set_data([p[0] for p in plan], [p[1] for p in plan])
+        self.robot_art.set_offsets([path[step] for path in self.res.trajectories])
+        self.canvas.draw_idle()
+
+    def draw_tours(self, step, remaining, inserted, made, index):
+        self.tour_title.configure(text=f"Tours at time {step}")
+        if len(self.tour_labels) != len(remaining):          # robot count changed
+            for widget in self.tour_rows.winfo_children():
+                widget.destroy()
+            self.tour_labels = []
+            for i in range(len(remaining)):
+                ttk.Label(self.tour_rows, text=f"R{i + 1}", style="Panel.TLabel", font=self.bold,
+                          foreground=ROBOT_COLORS[i % len(ROBOT_COLORS)]).grid(
+                    row=i, column=0, sticky="nw", pady=1)
+                tour_label = ttk.Label(self.tour_rows, style="Panel.TLabel", wraplength=TOUR_WRAP)
+                tour_label.grid(row=i, column=1, sticky="w", padx=(10, 0), pady=1)
+                self.tour_labels.append(tour_label)
+        for tour_label, tour in zip(self.tour_labels, remaining):
+            stops = [label(t) + ("*" if t in inserted else "") for t in tour] + ["D"]
+            tour_label.configure(text=" → ".join(stops))
+        if index == 0:
+            self.replan_label.configure(text="Initial plan (step 1a), no replans yet")
+        else:
+            self.replan_label.configure(text=f"Last replan (step 3a) at time {made}\n"
+                                             f"* = task inserted at that replan")
+
+    # --- playback -------------------------------------------------------------
+    def on_scale(self, value):
+        step = round(float(value))
+        if hasattr(self, "res") and step != self.step:
+            self.pause()
+            self.show(step)
+
     def toggle(self):
-        if not self.playing and self.time.val >= self.t_end:
-            self.time.set_val(0)
-        self.playing = not self.playing
-        self.play_btn.label.set_text("Pause" if self.playing else "Play")
-        self.fig.canvas.draw_idle()
+        if self.playing:
+            self.pause()
+            return
+        if self.step >= self.t_end:
+            self.show(0)
+        self.playing = True
+        self.play_btn.configure(text="⏸")
+        self.root.after(1000 // STEPS_PER_SECOND, self.tick)
+
+    def pause(self):
+        self.playing = False
+        if hasattr(self, "play_btn"):
+            self.play_btn.configure(text="▶")
 
     def tick(self):
-        if not self.playing or self.frame_pending:
+        if not self.playing:
             return
-        if self.time.val < self.t_end:
-            self.frame_pending = True
-            self.time.set_val(self.time.val + 1)
+        if self.step < self.t_end:
+            self.show(self.step + 1)
+            self.root.after(1000 // STEPS_PER_SECOND, self.tick)
         else:
-            self.toggle()
+            self.pause()
+
+    def step_by(self, delta):
+        self.pause()
+        self.show(self.step + delta)
+
+    def reset(self):
+        self.pause()
+        self.show(0)
+
+
+def label(task):
+    return f"{task.level}{task.id}"
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--algorithm", choices=list(ALGORITHMS),
-                    help="algorithm for steps 1a and 3a (default: choose in the window)")
+                    help="algorithm for steps 1a and 3a to start with")
     args = ap.parse_args()
-    Viewer(args.algorithm)
-    plt.show()
+    root = tk.Tk()
+    Viewer(root, args.algorithm)
+    root.mainloop()
 
 
 if __name__ == "__main__":
