@@ -25,7 +25,6 @@ from mrta import ALGORITHMS, LAMBDAS, make_instance, run
 
 HORIZON = 1000
 STEPS_PER_SECOND = 10   # playback speed
-TRAIL = 12              # time units of path drawn behind each robot
 PANEL_WIDTH = 350       # pixels; width of the side panel
 TOUR_WRAP = 270         # pixels; longer tours in the side panel wrap onto more lines
 
@@ -107,6 +106,13 @@ class Viewer:
         self.replan_label = ttk.Label(panel, style="Muted.Panel.TLabel", justify="left")
         self.replan_label.pack(anchor="w", pady=(6, 0))
 
+        self.section(panel).configure(text="Final tours (whole mission)")
+        # One row per robot, filled in by draw_final_tours after each run.
+        self.final_rows = ttk.Frame(panel, style="Panel.TFrame")
+        self.final_rows.pack(fill="x")
+        ttk.Label(panel, text="Moves travelled, then the tasks each robot served",
+                  style="Muted.Panel.TLabel").pack(anchor="w", pady=(6, 0))
+
         self.stats_title = self.section(panel)
         table = ttk.Frame(panel, style="Panel.TFrame")
         table.pack(fill="x")
@@ -160,7 +166,9 @@ class Viewer:
         self.res = run(self.inst, m=m, lam=float(self.lam.get()), horizon=HORIZON,
                        algorithm=self.algorithm.get(), record=True)
         self.t_end = len(self.res.trajectories[0]) - 1
+        self.names = task_names(self.inst)
         self.setup_map()
+        self.draw_final_tours()
         self.time_scale.configure(to=max(self.t_end, 1))
         self.show(min(self.step, self.t_end))
 
@@ -210,19 +218,20 @@ class Viewer:
                           markerfacecolor=face, markeredgecolor=edge, markeredgewidth=width)
         ax.legend([key("s", 6, INK, INK), key("o", 5, MUTED, MUTED), key("s", 6, "none", FAINT),
                    key("o", 7, ROBOT_COLORS[0], "white"),
+                   key("", 0, "none", ROBOT_COLORS[0], style="-", width=2),
                    key("", 0, "none", ROBOT_COLORS[0], style=(0, (3, 2))),
                    key("s", 9, "none", INK, width=1.5)],
                   ["sensor ($T_H$)", "low-level task ($T_L$)", "served", "robot",
-                   "planned tour", "depot $D$"],
-                  loc="upper center", bbox_to_anchor=(0.5, -0.01), ncol=6, frameon=False,
+                   "path travelled", "planned tour", "depot $D$"],
+                  loc="upper center", bbox_to_anchor=(0.5, -0.01), ncol=7, frameon=False,
                   fontsize=11, handletextpad=0.4, columnspacing=1.4)
 
     def task_label(self, task, g):
-        """Small id label beside a task, on whichever side keeps it inside the map."""
+        """Small name label beside a task, on whichever side keeps it inside the map."""
         x, y = task.pos
         right = x < g.width - 4
         top = y < g.height - 2
-        return self.ax.text(x + (0.6 if right else -0.6), y + (0.4 if top else -0.4), label(task),
+        return self.ax.text(x + (0.6 if right else -0.6), y + (0.4 if top else -0.4), self.names[task],
                             ha="left" if right else "right", va="bottom" if top else "top",
                             fontsize=7, color=MUTED, visible=False, zorder=3, clip_on=True)
 
@@ -272,7 +281,8 @@ class Viewer:
             text.set_visible(task in known_set and task not in served)
 
         for i, path in enumerate(self.res.trajectories):
-            seg = path[max(0, step - TRAIL): step + 1]
+            # the whole path so far, so each robot's share of the mission stays visible
+            seg = path[:step + 1]
             self.trails[i].set_data([p[0] for p in seg], [p[1] for p in seg])
             plan = [path[step]] + [task.pos for task in remaining[i]]
             self.plan_lines[i].set_data([p[0] for p in plan], [p[1] for p in plan])
@@ -293,13 +303,32 @@ class Viewer:
                 tour_label.grid(row=i, column=1, sticky="w", padx=(10, 0), pady=1)
                 self.tour_labels.append(tour_label)
         for tour_label, tour in zip(self.tour_labels, remaining):
-            stops = [label(t) + ("*" if t in inserted else "") for t in tour] + ["D"]
+            stops = [self.names[t] + ("*" if t in inserted else "") for t in tour] + ["D"]
             tour_label.configure(text=" → ".join(stops))
         if index == 0:
             self.replan_label.configure(text="Initial plan (step 1a), no replans yet")
         else:
             self.replan_label.configure(text=f"Last replan (step 3a) at time {made}\n"
                                              f"* = task inserted at that replan")
+
+    def draw_final_tours(self):
+        """Each robot's whole mission: the set of tasks it served (each cluster after its
+        sensor) and its tour length (moves, including the way back to the depot)."""
+        for widget in self.final_rows.winfo_children():
+            widget.destroy()
+        res = self.res
+        order = {task: n for n, task in enumerate(self.names)}   # names are in cluster order
+        for i, length in enumerate(res.tour_lengths):
+            served = sorted((t for t, robot in res.served_by.items() if robot == i), key=order.get)
+            stops = "{" + ", ".join(self.names[t] for t in served) + "}" if served else "∅"
+            # robot, moves (right-aligned, so the numbers line up), then the set, which
+            # alone wraps
+            ttk.Label(self.final_rows, text=f"R{i + 1}", style="Panel.TLabel", font=self.bold,
+                      foreground=ROBOT_COLORS[i % len(ROBOT_COLORS)]).grid(row=i, column=0, sticky="nw", pady=1)
+            ttk.Label(self.final_rows, text=str(length), style="Panel.TLabel", foreground=MUTED).grid(
+                row=i, column=1, sticky="ne", padx=(10, 0), pady=1)
+            ttk.Label(self.final_rows, text=stops, style="Panel.TLabel", wraplength=TOUR_WRAP - 40).grid(
+                row=i, column=2, sticky="nw", padx=(10, 0), pady=1)
 
     # --- playback -------------------------------------------------------------
     def on_scale(self, value):
@@ -341,8 +370,21 @@ class Viewer:
         self.show(0)
 
 
-def label(task):
-    return f"{task.level}{task.id}"
+def task_names(instance):
+    """Short names for every task, in cluster order: high-level tasks are numbered from
+    the left of the coast (1, 2, …), and each low-level task gets its sensor's number
+    plus a letter (1a, 1b, …, then aa, ab, … past z), so a cluster reads as belonging to
+    its sensor. The depot stays D."""
+    names = {}
+    for k, high in enumerate(instance.high_tasks, start=1):
+        names[high] = str(k)
+        for j, low in enumerate(high.cluster, start=1):
+            letters = ""
+            while j:
+                j, r = divmod(j - 1, 26)
+                letters = chr(ord("a") + r) + letters
+            names[low] = f"{k}{letters}"
+    return names
 
 
 def main():

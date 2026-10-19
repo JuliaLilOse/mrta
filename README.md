@@ -28,9 +28,15 @@ python -m scripts.plot         # summary table and plots from results/
 python -m scripts.gui
 ```
 
-Shows the map with each robot's planned tour (dashed), the remaining tours and
-mission stats on the right, and the settings (algorithm, λ, robots, scenario)
+Shows the map with each robot's path travelled so far (solid, kept for the
+whole mission) and planned tour (dashed); on the right, the remaining tours,
+each robot's final tour over the whole mission (the set of tasks it served and
+tour length) and the mission stats; and the settings (algorithm, λ, robots, scenario)
 below. Keys: space = play/pause, ← / → = step, Home = reset.
+
+Tasks are named by sensor: the high-level tasks are 1, 2, 3, … from the left of
+the coast, the low-level tasks that sensor 1 reveals are 1a, 1b, …, and the
+depot is D.
 
 ### Experiments
 
@@ -39,48 +45,42 @@ python -m scripts.collect
 python -m scripts.plot
 ```
 
-`collect` runs each algorithm for λ in `0, 0.25, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99` on 100
-random scenarios and writes three CSVs to `results/`, linked by a `run` id:
+`collect` runs each algorithm for λ in `0, 0.25, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99`,
+10 and 30 sensors and 4 and 8 robots, on 100 random scenarios (every
+combination on the same seeds). It writes three CSVs to `results/`, linked by a
+`run` id:
 
-- `runs.csv`: one row per run (scenario, algorithm, λ, J, wait, energy, handoffs, ...)
+- `runs.csv`: one row per run (scenario, algorithm, λ, J, mean wait, energy)
 - `robots.csv`: one row per robot per run (tour length)
-- `tasks.csv`: one row per served task per run (level H/L, wait, when it was
-  revealed, response time, the robot that served it and, for low-level tasks,
-  the robot that revealed it)
+- `tasks.csv`: one row per served task per run (level H/L, wait)
 
 It also writes `meta.json` with the command, date, git commit, files with
 uncommitted changes and every option, so each results folder can be traced back
 to the code and settings that made it.
 
-A *handoff* is a low-level task served by a different robot from the one that
-revealed it (by visiting its sensor). A task's *response time* is the time from
-its reveal to its service; wait counts from time 0, so for a low-level task it
-also includes the time before its sensor was visited.
+`plot` prints the mean J, wait and energy per scenario, algorithm and λ, and
+writes three figures, each covering every high-level task and robot count.
+Each panel is titled with its high-level task count and the mean number of
+low-level tasks its instances hide.
 
-`plot` prints the mean of each metric per algorithm and λ and writes:
+- `tradeoff.png`: mean wait vs fleet energy as λ varies; one panel per
+  high-level task count, one line per robot count
+- `wait.png`: box plots of task wait per λ, all tasks together; one panel per
+  high-level task count, with the robot counts side by side
+- `tour_lengths.png`: mean tour length per λ, one stacked segment per robot
+  ranked busiest first within each run (busiest at the bottom, segments
+  separated by dark blue lines; a robot averaging under 1.5% of the panel's
+  tallest bar is merged into the robot below it, so it doesn't show as a stray
+  line), so each bar's height is the fleet energy; one panel per
+  high-level task count, with the robot counts side by side
 
-- `tradeoff.png`: mean energy vs mean wait, one point per λ
-- `wait_by_level.png`: box plots of task wait per λ, high- vs low-level tasks
-- `tour_lengths.png`: box plots of robot tour length per λ, with the share of
-  robots that never leave the depot
-- `handoffs.png`: box plots of each run's handoff share per λ (% of revealed
-  tasks)
-- `response.png`: box plots of the response time of revealed tasks per λ
+The box and bar charts show λ = 0, 0.5, 0.8, 0.9 and 0.99 only, to stay
+readable; the tradeoff curves use every λ.
 
-To compare problem sizes, give `--high` (sensors) and `--robots` several values;
-every combination runs on the same seeds:
-
-```bash
-python -m scripts.collect --high 5 10 20 40 --robots 2 4 8 --out results/grid
-python -m scripts.plot --results results/grid
-```
-
-This adds `grid_tradeoff.png`, `grid_robots_used.png`, `grid_handoffs.png` and
-`grid_response.png`
-(one panel per sensor count, one line per robot count) and puts the box plots
-for each combination in a subfolder such as `sensors10_robots4/`. The grid
-tradeoff plot replaces the per-combination `tradeoff.png`. See `--help` on
-either script for all options.
+If several algorithms were collected, each gets its own set, e.g.
+`tradeoff_greedy.png`. To run a smaller set, give fewer values, e.g.
+`python -m scripts.collect --high 10 --robots 4`. See `--help` on either script
+for all options.
 
 ### From Python
 
@@ -107,7 +107,7 @@ compare those, run `collect` once per value with a different `--out` folder.
 
 | Parameter | `collect` flag | Python | Default | What it does |
 |---|---|---|---|---|
-| Sensors (high-level tasks) | `--high` | `n_high` | 10 | The coast is split into this many equal sections, each with one sensor near its middle. |
+| Sensors (high-level tasks) | `--high` | `n_high` | 10 30 / 10 | The coast is split into this many equal sections, each with one sensor near its middle. |
 | Cluster probability | `--reveal-prob` | `reveal_prob` | 0.6 | Chance that a sensor hides a cluster of low-level tasks, revealed when a robot visits it. |
 | Max cluster size | `--max-cluster-size` | `max_cluster_size` | 6 | Each cluster has a random size from 1 to this (fewer if there aren't enough free cells nearby). |
 | Cluster radius | `--cluster-radius` | `cluster_radius` | 6 | Low-level tasks lie within this many moves of their sensor, inside its section of the coast. |
@@ -124,7 +124,7 @@ low-level tasks: about 21 with the defaults, so about 31 tasks in all.
 
 | Parameter | `collect` flag | Python | Default | What it does |
 |---|---|---|---|---|
-| Robots | `--robots` | `m` | 4 | Fleet size. All robots start at the depot. |
+| Robots | `--robots` | `m` | 4 8 / 4 | Fleet size. All robots start at the depot. |
 | λ | `--lam` | `lam` | all nine values / 0.5 | Weight on energy in J; 1 − λ is the weight on waiting. |
 | Horizon | `--horizon` | `horizon` | 1000 | Time step at which the simulation stops. Tasks not served by then are left out of `tasks.csv`. |
 | Algorithm | `--algorithm` | `algorithm` | `greedy` | Planner for steps 1a and 3a (see below). |
