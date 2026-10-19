@@ -25,8 +25,9 @@ from .problem import Cell, Instance, Task
 # λ values compared by scripts.collect and offered in the GUI: the weight on energy, with
 # 1 - λ on waiting. Waiting sums over every task, so it outweighs energy unless λ
 # is close to 1; one cell of travel costs λ / (1 - λ) units of waiting, here
-# 0, 1, 3, 9, 32 and 99.
-LAMBDAS = [0, 0.5, 0.75, 0.9, 0.97, 0.99]
+# 0, 0.33, 1, 1.5, 2.3, 4, 9, 19 and 99. The values are closest together between
+# 0.5 and 0.95, where robot use and waiting change most.
+LAMBDAS = [0, 0.25, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99]
 
 
 @dataclass
@@ -44,6 +45,11 @@ class Result:
     replans: int              # number of step-3a updates
     plan_seconds: float       # wall-clock time spent in the algorithm
     done_at: dict[Task, int] = field(repr=False, default_factory=dict)   # service time per served task
+    # Robot index (0-based) that served each task, and that revealed each T_L task
+    # (by serving its sensor), and the time each T_L task was revealed.
+    served_by: dict[Task, int] = field(repr=False, default_factory=dict)
+    discovered_by: dict[Task, int] = field(repr=False, default_factory=dict)
+    revealed_at: dict[Task, int] = field(repr=False, default_factory=dict)
     # Only filled with record=True: each robot's cell at every time step, and
     # every plan made (step 1a, then each 3a) as (time, tours).
     trajectories: list[list[Cell]] = field(repr=False, default_factory=list)
@@ -52,6 +58,12 @@ class Result:
     @property
     def mean_wait(self) -> float:
         return self.total_wait / self.known if self.known else 0.0
+
+    @property
+    def handoffs(self) -> int:
+        """Served T_L tasks whose robot is not the one that revealed them."""
+        return sum(self.served_by[task] != robot for task, robot in self.discovered_by.items()
+                   if task in self.served_by)
 
 
 def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
@@ -67,7 +79,10 @@ def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
     known: list[Task] = list(instance.high_tasks)
     pending: list[Task] = list(known)
     done_at: dict[Task, int] = {}
-    trajectories = [[depot] for _ in range(m)] if record else []
+    served_by: dict[Task, int] = {}
+    discovered_by: dict[Task, int] = {}
+    revealed_at: dict[Task, int] = {}
+    trajectories =[[depot] for _ in range(m)] if record else []
     plans: list[tuple[int, Tours]] = []
 
     clock = time.perf_counter()
@@ -81,7 +96,8 @@ def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
     for step in range(horizon + 1):                                       # 2
         # A new plan can put a task under a robot that is already standing on
         # it, so check arrivals again after every update until nothing changes.
-        while revealed := _serve_arrivals(tours, pos, step, pending, done_at):   # 3
+        while revealed := _serve_arrivals(tours, pos, step, pending, done_at,    # 3
+                                          served_by, discovered_by, revealed_at):
             pending += revealed                                           # 3a
             known += revealed
             clock = time.perf_counter()
@@ -118,20 +134,25 @@ def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
         served=len(done_at), known=len(known),
         makespan=max(done_at.values(), default=0), mission_end=mission_end,
         replans=replans, plan_seconds=plan_seconds,
-        done_at=done_at, trajectories=trajectories, plans=plans,
+        done_at=done_at, served_by=served_by, discovered_by=discovered_by,
+        revealed_at=revealed_at, trajectories=trajectories, plans=plans,
     )
 
 
 def _serve_arrivals(tours, pos: list[Cell], step: int, pending: list[Task],
-                    done_at: dict[Task, int]) -> list[Task]:
+                    done_at: dict[Task, int], served_by: dict[Task, int],
+                    discovered_by: dict[Task, int], revealed_at: dict[Task, int]) -> list[Task]:
     """Step 3: service every tour head a robot is standing on; return revealed T_L tasks."""
     revealed: list[Task] = []
-    for tour, cell in zip(tours, pos):
+    for robot, (tour, cell) in enumerate(zip(tours, pos)):
         while tour and tour[0].pos == cell:
             task = tour.pop(0)
             done_at[task] = step
+            served_by[task] = robot
             pending.remove(task)
             revealed += task.cluster
+            discovered_by.update(dict.fromkeys(task.cluster, robot))
+            revealed_at.update(dict.fromkeys(task.cluster, step))
     return revealed
 
 

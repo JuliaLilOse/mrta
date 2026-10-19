@@ -195,6 +195,20 @@ def test_low_level_task_waits_from_time_zero():
     assert res.total_wait == 4                       # both wait 2, counted from time 0
 
 
+def test_handoff_when_another_robot_serves_a_revealed_task():
+    # Same setup: robot 0 reveals the child at the sensor, idle robot 1 serves it.
+    child = Task(1, (0, 0), "L")
+    parent = Task(0, (2, 0), "H", cluster=(child,))
+    res = run(Instance(Grid(5, 5), depot=(0, 0), high_tasks=[parent]), m=2, lam=0.5)
+    assert res.served_by == {parent: 0, child: 1}
+    assert res.discovered_by == {child: 0}
+    assert res.revealed_at == {child: 2}             # served the same step it was revealed
+    assert res.handoffs == 1
+    # With one robot, whoever reveals a task also serves it.
+    solo = run(make_instance(n_high=6, reveal_prob=1.0, seed=2), m=1)
+    assert len(solo.discovered_by) == solo.known - 6 and solo.handoffs == 0
+
+
 def test_run_does_not_mutate_instance_and_is_repeatable():
     inst = make_instance(n_high=5, reveal_prob=1.0, seed=2)
     first = run(inst, m=2)

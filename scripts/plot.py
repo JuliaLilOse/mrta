@@ -6,14 +6,21 @@ of each metric per scenario, algorithm and lambda, and writes:
     tradeoff.png       mean energy vs mean wait, one point per lambda, one line per algorithm
     wait_by_level.png  box plots of each served task's wait per lambda, high- vs low-level
     tour_lengths.png   box plots of each robot's tour length per lambda
+    handoffs.png       box plots of each run's handoff share per lambda: the % of revealed
+                       (low-level) tasks served by a robot other than the one that revealed them
+    response.png       box plots of each revealed task's response time per lambda: the time
+                       from its reveal to its service
 
 The box plots have one panel per algorithm. If the results hold several sensor
-and robot counts (collect --high ... --robots ...), those three plots go in one
-subfolder per combination, e.g. sensors10_robots4/, and two comparison plots are
-added, with one panel per sensor count and one line per robot count:
+and robot counts (collect --high ... --robots ...), the box plots go in one
+subfolder per combination, e.g. sensors10_robots4/, and comparison plots are
+added in place of tradeoff.png, with one panel per sensor count and one line per
+robot count:
 
     grid_tradeoff.png     mean energy vs mean wait across lambda
     grid_robots_used.png  mean number of robots that leave the depot, per lambda
+    grid_handoffs.png     mean handoff share, per lambda
+    grid_response.png     mean response time of revealed tasks, per lambda
 
     python -m scripts.collect
     python -m scripts.plot
@@ -52,18 +59,25 @@ def main():
     keys = runs[["run", "algorithm", "lam", *SCENARIO]]
     robots = pd.read_csv(os.path.join(args.results, "robots.csv")).merge(keys, on="run")
     tasks = pd.read_csv(os.path.join(args.results, "tasks.csv")).merge(keys, on="run")
+    if "handoffs" not in runs or "response" not in tasks:
+        ap.error(f"{args.results} was collected by an older scripts.collect: re-run it")
+    # Handoff share and mean response time of revealed tasks per run; runs with no
+    # revealed tasks get NaN and are left out.
+    low = tasks[tasks.level == "L"].groupby("run")
+    runs["handoff_pct"] = 100 * runs.handoffs / runs.run.map(low.size())
+    runs["response"] = runs.run.map(low.response.mean())
     # Keep the algorithm order (and so the colors) fixed, whatever subset was collected.
     algos = [a for a in ALGORITHMS if a in set(runs.algorithm)]
     algos += sorted(set(runs.algorithm) - set(algos))
     lams = sorted(runs.lam.unique())
 
     summary = runs.groupby([*SCENARIO, "algorithm", "lam"])[
-        ["objective", "mean_wait", "energy", "served", "known"]].mean()
+        ["objective", "mean_wait", "energy", "served", "known", "handoffs", "response"]].mean()
     print(f"{'sensors':>7} {'robots':>6} {'algorithm':10} {'lambda':>6} {'J':>10} {'mean wait':>10} "
-          f"{'energy':>8} {'served':>11}")
+          f"{'energy':>8} {'served':>11} {'handoffs':>8} {'response':>8}")
     for (n_high, m, algo, lam), s in summary.iterrows():
         print(f"{n_high:7} {m:6} {algo:10} {lam:6g} {s.objective:10.1f} {s.mean_wait:10.2f} "
-              f"{s.energy:8.1f} {s.served:5.1f}/{s.known:<5.1f}")
+              f"{s.energy:8.1f} {s.served:5.1f}/{s.known:<5.1f} {s.handoffs:8.1f} {s.response:8.1f}")
 
     scenarios = sorted(runs.groupby(SCENARIO).groups)
     if len(scenarios) == 1:
@@ -72,27 +86,39 @@ def main():
         return
     for n_high, m in scenarios:
         pick = lambda d: d[(d.n_high == n_high) & (d.robots == m)]
+        # grid_tradeoff.png covers every combination, so skip the per-combination one
         plot_scenario(pick(runs), pick(robots), pick(tasks), algos, lams,
-                      os.path.join(out, f"sensors{n_high}_robots{m}"))
+                      os.path.join(out, f"sensors{n_high}_robots{m}"), tradeoff=False)
     paths = plot_grid(runs, robots, algos, lams, out)
-    print(f"\nwrote {', '.join(paths)}, and tradeoff/box plots for each of the "
+    print(f"\nwrote {', '.join(paths)}, and box plots for each of the "
           f"{len(scenarios)} combinations in {os.path.join(out, 'sensors*_robots*')}/")
 
 
-def plot_scenario(runs, robots, tasks, algos, lams, out):
-    """The tradeoff and box plots for one sensor and robot count. Returns the file paths."""
+def plot_scenario(runs, robots, tasks, algos, lams, out, tradeoff=True):
+    """The box plots, and the tradeoff plot if `tradeoff`, for one sensor and robot
+    count. Returns the file paths."""
     os.makedirs(out, exist_ok=True)
-    summary = runs.groupby(["algorithm", "lam"])[["mean_wait", "energy"]].mean()
     subtitle = f"{fmt(runs.n_high)} sensors, {fmt(runs.robots)} robots, {runs.seed.nunique()} instances"
-    paths = [os.path.join(out, name) for name in ("tradeoff.png", "wait_by_level.png", "tour_lengths.png")]
-    plot_tradeoff(summary, algos, lams, subtitle, paths[0])
+    paths = [os.path.join(out, name)
+             for name in ("wait_by_level.png", "tour_lengths.png", "handoffs.png", "response.png",
+                          "tradeoff.png")]
+    if tradeoff:
+        summary = runs.groupby(["algorithm", "lam"])[["mean_wait", "energy"]].mean()
+        plot_tradeoff(summary, algos, lams, subtitle, paths[4])
+    else:
+        paths.pop()
     plot_boxes(tasks, "wait", algos, lams, "Wait per served task (time units)",
-               f"Task wait by level across λ  ·  {subtitle}", paths[1], hue="level", hue_labels=LEVELS)
+               f"Task wait by level across λ  ·  {subtitle}", paths[0], hue="level", hue_labels=LEVELS)
     # At high lambda most robots stay at the depot, so the median can sit at 0: say how many.
     idle = robots.groupby(["algorithm", "lam"]).tour_length.apply(lambda s: (s == 0).mean())
     plot_boxes(robots, "tour_length", algos, lams, "Tour length per robot (moves)",
-               f"Robot tour lengths across λ  ·  {subtitle}", paths[2],
+               f"Robot tour lengths across λ  ·  {subtitle}", paths[1],
                notes={key: f"{share:.0%} idle" for key, share in idle.items()})
+    plot_boxes(runs, "handoff_pct", algos, lams, "Revealed tasks served by another robot (%)",
+               f"Handoffs across λ  ·  {subtitle}", paths[2])
+    plot_boxes(tasks[tasks.level == "L"], "response", algos, lams,
+               "Time from reveal to service (time units)",
+               f"Response to revealed tasks across λ  ·  {subtitle}", paths[3])
     return paths
 
 
@@ -172,12 +198,14 @@ def plot_grid(runs, robots, algos, lams, out):
     highs, ms = sorted(runs.n_high.unique()), sorted(runs.robots.unique())
     colors = {m: RAMP[round(i * (len(RAMP) - 1) / max(len(ms) - 1, 1))] for i, m in enumerate(ms)}
     keys = ["algorithm", "n_high", "robots", "lam"]
-    means = runs.groupby(keys)[["mean_wait", "energy"]].mean()
+    means = runs.groupby(keys)[["mean_wait", "energy", "handoff_pct", "response"]].mean()
     # robots used = share of robots that leave the depot x robot count
     used = robots.groupby(keys).tour_length.apply(lambda s: (s > 0).mean())
     used = used * used.index.get_level_values("robots")
     subtitle = f"{runs.seed.nunique()} instances per point"
-    paths = [os.path.join(out, "grid_tradeoff.png"), os.path.join(out, "grid_robots_used.png")]
+    paths = [os.path.join(out, name)
+             for name in ("grid_tradeoff.png", "grid_robots_used.png", "grid_handoffs.png",
+                          "grid_response.png")]
 
     def panels(draw, xlabel, ylabel, title, path, sharex, xticks=None):
         fig, axes = plt.subplots(len(algos), len(highs), figsize=(1 + 3.6 * len(highs), 0.8 + 3.4 * len(algos)),
@@ -212,6 +240,16 @@ def plot_grid(runs, robots, algos, lams, out):
     panels(lambda algo, n_high, m: (range(len(lams)), [used[algo, n_high, m, lam] for lam in lams]),
            "λ (weight on energy)", "Robots used (mean)", "Robots that leave the depot across λ",
            paths[1], sharex=True, xticks=[f"{lam:g}" for lam in lams])
+    panels(lambda algo, n_high, m: (range(len(lams)),
+                                    [means.loc[algo, n_high, m, lam].handoff_pct for lam in lams]),
+           "λ (weight on energy)", "Handoffs (% of revealed tasks, mean)",
+           "Revealed tasks served by a robot other than the one that revealed them",
+           paths[2], sharex=True, xticks=[f"{lam:g}" for lam in lams])
+    panels(lambda algo, n_high, m: (range(len(lams)),
+                                    [means.loc[algo, n_high, m, lam].response for lam in lams]),
+           "λ (weight on energy)", "Response time (mean)",
+           "Time from a task's reveal to its service", paths[3], sharex=True,
+           xticks=[f"{lam:g}" for lam in lams])
     return paths
 
 

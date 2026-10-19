@@ -39,12 +39,23 @@ python -m scripts.collect
 python -m scripts.plot
 ```
 
-`collect` runs each algorithm for λ in `0, 0.5, 0.75, 0.9, 0.97, 0.99` on 100
+`collect` runs each algorithm for λ in `0, 0.25, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99` on 100
 random scenarios and writes three CSVs to `results/`, linked by a `run` id:
 
-- `runs.csv`: one row per run (scenario, algorithm, λ, J, wait, energy, ...)
+- `runs.csv`: one row per run (scenario, algorithm, λ, J, wait, energy, handoffs, ...)
 - `robots.csv`: one row per robot per run (tour length)
-- `tasks.csv`: one row per served task per run (level H/L, wait)
+- `tasks.csv`: one row per served task per run (level H/L, wait, when it was
+  revealed, response time, the robot that served it and, for low-level tasks,
+  the robot that revealed it)
+
+It also writes `meta.json` with the command, date, git commit, files with
+uncommitted changes and every option, so each results folder can be traced back
+to the code and settings that made it.
+
+A *handoff* is a low-level task served by a different robot from the one that
+revealed it (by visiting its sensor). A task's *response time* is the time from
+its reveal to its service; wait counts from time 0, so for a low-level task it
+also includes the time before its sensor was visited.
 
 `plot` prints the mean of each metric per algorithm and λ and writes:
 
@@ -52,6 +63,9 @@ random scenarios and writes three CSVs to `results/`, linked by a `run` id:
 - `wait_by_level.png`: box plots of task wait per λ, high- vs low-level tasks
 - `tour_lengths.png`: box plots of robot tour length per λ, with the share of
   robots that never leave the depot
+- `handoffs.png`: box plots of each run's handoff share per λ (% of revealed
+  tasks)
+- `response.png`: box plots of the response time of revealed tasks per λ
 
 To compare problem sizes, give `--high` (sensors) and `--robots` several values;
 every combination runs on the same seeds:
@@ -61,10 +75,12 @@ python -m scripts.collect --high 5 10 20 40 --robots 2 4 8 --out results/grid
 python -m scripts.plot --results results/grid
 ```
 
-This adds `grid_tradeoff.png` and `grid_robots_used.png` (one panel per sensor
-count, one line per robot count) and puts the plots above for each combination
-in a subfolder such as `sensors10_robots4/`. See `--help` on either script for
-all options.
+This adds `grid_tradeoff.png`, `grid_robots_used.png`, `grid_handoffs.png` and
+`grid_response.png`
+(one panel per sensor count, one line per robot count) and puts the box plots
+for each combination in a subfolder such as `sensors10_robots4/`. The grid
+tradeoff plot replaces the per-combination `tradeoff.png`. See `--help` on
+either script for all options.
 
 ### From Python
 
@@ -109,7 +125,7 @@ low-level tasks: about 21 with the defaults, so about 31 tasks in all.
 | Parameter | `collect` flag | Python | Default | What it does |
 |---|---|---|---|---|
 | Robots | `--robots` | `m` | 4 | Fleet size. All robots start at the depot. |
-| λ | `--lam` | `lam` | all six values / 0.5 | Weight on energy in J; 1 − λ is the weight on waiting. |
+| λ | `--lam` | `lam` | all nine values / 0.5 | Weight on energy in J; 1 − λ is the weight on waiting. |
 | Horizon | `--horizon` | `horizon` | 1000 | Time step at which the simulation stops. Tasks not served by then are left out of `tasks.csv`. |
 | Algorithm | `--algorithm` | `algorithm` | `greedy` | Planner for steps 1a and 3a (see below). |
 

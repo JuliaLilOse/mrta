@@ -114,7 +114,8 @@ class Viewer:
         # Wait and distance are the two sums in the objective, so they carry its symbols.
         for row, (key, name) in enumerate([("served", "Tasks served"), ("wait", "Wait (Σw)"),
                                            ("dist", "Distance (Σe)"),
-                                           ("J", "Objective (J)"), ("replans", "Replans")]):
+                                           ("J", "Objective (J)"), ("replans", "Replans"),
+                                           ("handoffs", "Handoffs")]):
             ttk.Label(table, text=name, style="Panel.TLabel", foreground=MUTED).grid(
                 row=row, column=0, sticky="w", pady=1)
             self.stats[key] = ttk.Label(table, style="Panel.TLabel")
@@ -251,6 +252,10 @@ class Viewer:
         self.stats["J"].configure(text=f"{1 - res.lam:g} × {wait} + {res.lam:g} × {dist} = "
                                        f"{(1 - res.lam) * wait + res.lam * dist:g}")
         self.stats["replans"].configure(text=f"{index}")
+        # A handoff: a low-level task served by a robot other than the one that revealed it.
+        served_low = [t for t in served if t.level == "L"]
+        handoffs = sum(res.served_by[t] != res.discovered_by[t] for t in served_low)
+        self.stats["handoffs"].configure(text=f"{handoffs} of {len(served_low)} served low-level tasks")
         done = "  (end)" if step == self.t_end else ""
         self.time_label.configure(text=f"Time: {step} / {self.t_end}{done}")
         if round(float(self.time_scale.get())) != step:
