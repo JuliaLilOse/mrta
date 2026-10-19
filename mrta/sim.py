@@ -22,18 +22,21 @@ from .algorithms import ALGORITHMS, Algorithm
 from .objective import Objective, Tours
 from .problem import Cell, Instance, Task
 
-# λ values compared by the sweep and offered in the GUI: the cost of one cell of
-# travel, in units of waiting (log-spaced, since waiting dominates for small λ).
-LAMBDAS = [0, 1, 3, 10, 30, 100]
+# λ values compared by scripts.collect and offered in the GUI: the weight on energy, with
+# 1 - λ on waiting. Waiting sums over every task, so it outweighs energy unless λ
+# is close to 1; one cell of travel costs λ / (1 - λ) units of waiting, here
+# 0, 1, 3, 9, 32 and 99.
+LAMBDAS = [0, 0.5, 0.75, 0.9, 0.97, 0.99]
 
 
 @dataclass
 class Result:
     algorithm: str
     lam: float
-    objective: float          # J = total_wait + lam * energy
+    objective: float          # J = (1 - lam) * total_wait + lam * energy
     total_wait: int
     energy: int
+    tour_lengths: list[int]   # each robot's moves, including the way back; sums to energy
     served: int
     known: int                # tasks revealed during the run (T_H + revealed T_L)
     makespan: int             # time at which the last task was serviced
@@ -51,7 +54,7 @@ class Result:
         return self.total_wait / self.known if self.known else 0.0
 
 
-def run(instance: Instance, m: int = 4, lam: float = 1, horizon: int = 1000,
+def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
         algorithm: str | type[Algorithm] = "greedy", record: bool = False) -> Result:
     """Simulate one mission. The instance is not modified, so it can be reused."""
     algo_cls = _resolve_algorithm(algorithm)
@@ -103,14 +106,15 @@ def run(instance: Instance, m: int = 4, lam: float = 1, horizon: int = 1000,
                 trajectories[i].append(pos[i])
 
     # If the horizon stopped the robots early, charge their way back to the depot.
-    energy = sum(moves) + sum(grid.dist(p, depot) for p in pos)
+    tour_lengths = [moves[i] + grid.dist(pos[i], depot) for i in range(m)]
+    energy = sum(tour_lengths)
     # Known tasks not served by the horizon are charged as waiting until the horizon.
     total_wait = sum(done_at.get(task, horizon) for task in known)
 
     return Result(
         algorithm=algo.name, lam=lam,
-        objective=total_wait + lam * energy,
-        total_wait=total_wait, energy=energy,
+        objective=(1 - lam) * total_wait + lam * energy,
+        total_wait=total_wait, energy=energy, tour_lengths=tour_lengths,
         served=len(done_at), known=len(known),
         makespan=max(done_at.values(), default=0), mission_end=mission_end,
         replans=replans, plan_seconds=plan_seconds,
@@ -142,8 +146,8 @@ def _resolve_algorithm(algorithm: str | type[Algorithm]) -> type[Algorithm]:
 def _validate(instance: Instance, m: int, lam: float, horizon: int) -> None:
     if m < 1:
         raise ValueError("m must be at least 1")
-    if lam < 0:
-        raise ValueError("lam must be at least 0")
+    if not 0 <= lam <= 1:
+        raise ValueError("lam must be between 0 and 1")
     if horizon < 0:
         raise ValueError("horizon must be at least 0")
     reachable = instance.grid.distances_from(instance.depot)

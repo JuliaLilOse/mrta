@@ -1,4 +1,5 @@
-"""The objective  min_Pi  sum_{t in T} w(t, pi) + lambda * sum_i e(pi_i), for scoring tours.
+"""The objective  min_Pi  (1 - lambda) * sum_{t in T} w(t, pi) + lambda * sum_i e(pi_i),
+with 0 <= lambda <= 1, for scoring tours.
 
 This module only evaluates tours; building them is the job of an algorithm
 (mrta/algorithms/).
@@ -32,38 +33,38 @@ class Objective:
         self.depot = depot
         self.lam = lam
 
-    def arrivals(self, start: Cell, step0: int, tour: list[Task]) -> list[int]:
+    def arrivals(self, position: Cell, step0: int, tour: list[Task]) -> list[int]:
         """Time at which the robot reaches each task of its tour."""
-        times, pos, at = [], start, step0
+        times, pos, at = [], position, step0
         for task in tour:
             at += self.grid.dist(pos, task.pos)
             pos = task.pos
             times.append(at)
         return times
 
-    def tour_cost(self, start: Cell, step0: int, tour: list[Task]) -> float:
-        """One robot's part of J: the waits of its tasks + lambda * its energy."""
-        arr = self.arrivals(start, step0, tour)
+    def tour_cost(self, position: Cell, step0: int, tour: list[Task]) -> float:
+        """One robot's part of J: (1 - lambda) * the waits of its tasks + lambda * its energy."""
+        arr = self.arrivals(position, step0, tour)
         wait = sum(arr)
-        last = tour[-1].pos if tour else start
+        last = tour[-1].pos if tour else position
         energy = (arr[-1] - step0 if tour else 0) + self.grid.dist(last, self.depot)
-        return wait + self.lam * energy
+        return (1 - self.lam) * wait + self.lam * energy
 
-    def total_cost(self, starts: list[Cell], step0: int, tours: Tours) -> float:
+    def total_cost(self, positions: list[Cell], step0: int, tours: Tours) -> float:
         """J for a set of tours, one per robot."""
-        return sum(self.tour_cost(s, step0, tour) for s, tour in zip(starts, tours))
+        return sum(self.tour_cost(p, step0, tour) for p, tour in zip(positions, tours))
 
-    def insertion_delta(self, start: Cell, step0: int, tour: list[Task], arr: list[int],
+    def insertion_delta(self, position: Cell, step0: int, tour: list[Task], arr: list[int],
                         task: Task, k: int) -> float:
         """Cost change from inserting task at index k of tour (arr = its arrivals)."""
         d = self.grid.dist
-        prev = start if k == 0 else tour[k - 1].pos
+        prev = position if k == 0 else tour[k - 1].pos
         at_prev = step0 if k == 0 else arr[k - 1]
         wait = at_prev + d(prev, task.pos)
         if k < len(tour):
             nxt = tour[k].pos
             detour = d(prev, task.pos) + d(task.pos, nxt) - d(prev, nxt)
             # every later task is delayed by the detour
-            return wait + detour * (len(tour) - k) + self.lam * detour
+            return (1 - self.lam) * (wait + detour * (len(tour) - k)) + self.lam * detour
         extra = d(prev, task.pos) + d(task.pos, self.depot) - d(prev, self.depot)
-        return wait + self.lam * extra
+        return (1 - self.lam) * wait + self.lam * extra

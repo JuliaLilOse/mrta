@@ -7,15 +7,15 @@ from mrta import ALGORITHMS, Algorithm, Grid, Instance, Objective, Task, make_in
 from mrta.algorithms import Greedy
 
 
-def brute_force_cost(objective, starts, tasks):
+def brute_force_cost(objective, positions, tasks):
     """Optimal J over every assignment + ordering (tiny instances only)."""
-    m = len(starts)
+    m = len(positions)
     best = float("inf")
     for perm in itertools.permutations(tasks):
         for cuts in itertools.combinations_with_replacement(range(len(tasks) + 1), m - 1):
             bounds = (0, *cuts, len(tasks))
             tours = [list(perm[bounds[i]:bounds[i + 1]]) for i in range(m)]
-            best = min(best, objective.total_cost(starts, 0, tours))
+            best = min(best, objective.total_cost(positions, 0, tours))
     return best
 
 
@@ -122,11 +122,12 @@ def test_make_instance_rejects_no_sensors(n_high):
 # ---- objective ---------------------------------------------------------------
 
 def test_tour_cost_hand_computed():
-    p = Objective(Grid(10, 10), depot=(0, 0), lam=1.0)
     a = Task(0, (3, 0), "H")
     b = Task(1, (3, 4), "H")
     # arrivals 3 and 7 -> wait 10; energy 7 out + 7 back = 14
-    assert p.tour_cost((0, 0), 0, [a, b]) == 10 + 1.0 * 14
+    for lam in (0, 0.25, 1):
+        p = Objective(Grid(10, 10), depot=(0, 0), lam=lam)
+        assert p.tour_cost((0, 0), 0, [a, b]) == pytest.approx((1 - lam) * 10 + lam * 14)
 
 
 def test_wait_counts_from_time_zero_when_planning_later():
@@ -140,18 +141,18 @@ def test_insertion_delta_matches_full_recompute():
     p = Objective(Grid(8, 8), depot=(0, 0), lam=0.7)
     tour = [Task(i, c, "H") for i, c in enumerate([(2, 1), (5, 5), (1, 6)])]
     new = Task(9, (4, 2), "L")
-    start, step0 = (1, 1), 3
-    arr = p.arrivals(start, step0, tour)
-    base = p.tour_cost(start, step0, tour)
+    position, step0 = (1, 1), 3
+    arr = p.arrivals(position, step0, tour)
+    base = p.tour_cost(position, step0, tour)
     for k in range(len(tour) + 1):
-        full = p.tour_cost(start, step0, tour[:k] + [new] + tour[k:]) - base
-        assert p.insertion_delta(start, step0, tour, arr, new, k) == pytest.approx(full)
+        full = p.tour_cost(position, step0, tour[:k] + [new] + tour[k:]) - base
+        assert p.insertion_delta(position, step0, tour, arr, new, k) == pytest.approx(full)
 
 
 # ---- greedy ------------------------------------------------------------------
 
 def test_greedy_update_keeps_existing_tours_and_adds_each_task_once():
-    greedy = Greedy(Objective(Grid(8, 8), depot=(0, 0), lam=1))
+    greedy = Greedy(Objective(Grid(8, 8), depot=(0, 0), lam=0.5))
     existing = [[Task(0, (2, 2), "H")], []]
     new = [Task(1, (5, 5), "L"), Task(2, (1, 6), "L")]
     tours = greedy.update([(0, 0), (0, 0)], 0, existing, existing[0] + new, new)
@@ -159,16 +160,16 @@ def test_greedy_update_keeps_existing_tours_and_adds_each_task_once():
     assert existing == [[existing[0][0]], []]          # input tours are not modified
 
 
-@pytest.mark.parametrize("lam", [0.5, 10])
+@pytest.mark.parametrize("lam", [0.5, 0.9])
 @pytest.mark.parametrize("seed", range(5))
 def test_greedy_is_near_optimal_on_tiny_instances(seed, lam):
     inst = make_instance(width=6, height=6, n_high=5, reveal_prob=0, seed=seed)
     objective = Objective(inst.grid, inst.depot, lam)
-    starts = [inst.depot, inst.depot]
-    tours = Greedy(objective).initial(starts, 0, inst.high_tasks)
+    positions = [inst.depot, inst.depot]
+    tours = Greedy(objective).initial(positions, 0, inst.high_tasks)
     assert served_ids(tours) == sorted(t.id for t in inst.high_tasks)
-    optimum = brute_force_cost(objective, starts, inst.high_tasks)
-    assert objective.total_cost(starts, 0, tours) <= 1.20 * optimum
+    optimum = brute_force_cost(objective, positions, inst.high_tasks)
+    assert objective.total_cost(positions, 0, tours) <= 1.20 * optimum
 
 
 # ---- simulation --------------------------------------------------------------
@@ -180,7 +181,7 @@ def test_simulation_serves_everything_and_reveals_clusters(algorithm):
     assert res.known == len(inst.all_tasks)          # every cluster was revealed
     assert res.served == res.known
     assert 1 <= res.replans <= 8                     # simultaneous reveals share one replan
-    assert res.objective == res.total_wait + 0.5 * res.energy
+    assert res.objective == 0.5 * res.total_wait + 0.5 * res.energy
     assert res.total_wait == sum(res.done_at.values())
 
 
@@ -227,6 +228,7 @@ def test_robots_return_to_depot_and_every_move_is_charged():
     assert all(traj[-1] == inst.depot for traj in res.trajectories)
     assert res.mission_end >= res.makespan
     assert res.energy == sum(sum(a != b for a, b in zip(tr, tr[1:])) for tr in res.trajectories)
+    assert res.tour_lengths == [sum(a != b for a, b in zip(tr, tr[1:])) for tr in res.trajectories]
 
 
 def test_horizon_charges_unserved_tasks_and_the_way_home():
@@ -237,6 +239,7 @@ def test_horizon_charges_unserved_tasks_and_the_way_home():
     assert res.total_wait >= (res.known - res.served) * 5
     final = res.trajectories[0][-1]
     assert res.energy == 5 + inst.grid.dist(final, inst.depot)   # 5 moves made + the way back
+    assert res.tour_lengths == [res.energy]
 
 
 def test_empty_instance_and_zero_horizon():
@@ -254,11 +257,11 @@ class AllOnOne(Algorithm):
     """Trivial custom algorithm: every task goes to robot 0 in list order."""
     name = "all_on_one"
 
-    def initial(self, starts, step, tasks):
-        return [list(tasks)] + [[] for _ in starts[1:]]
+    def initial(self, positions, step, tasks):
+        return [list(tasks)] + [[] for _ in positions[1:]]
 
-    def update(self, starts, step, tours, pending, revealed):
-        return self.initial(starts, step, pending)
+    def update(self, positions, step, tours, pending, revealed):
+        return self.initial(positions, step, pending)
 
 
 def test_algorithm_names_match_their_keys():
@@ -276,8 +279,8 @@ def test_custom_algorithm_class_can_be_passed_to_run():
 
 def test_algorithm_that_drops_tasks_is_rejected():
     class Broken(AllOnOne):
-        def initial(self, starts, step, tasks):
-            return [[] for _ in starts]
+        def initial(self, positions, step, tasks):
+            return [[] for _ in positions]
 
     with pytest.raises(ValueError, match="cover"):
         run(make_instance(n_high=3, seed=0), m=2, algorithm=Broken)
@@ -293,7 +296,7 @@ def test_algorithm_must_implement_both_steps(missing):
 
 # ---- input validation --------------------------------------------------------
 
-@pytest.mark.parametrize("kwargs", [dict(lam=-0.1), dict(m=0), dict(horizon=-1),
+@pytest.mark.parametrize("kwargs", [dict(lam=-0.1), dict(lam=1.1), dict(m=0), dict(horizon=-1),
                                     dict(algorithm="no_such_algorithm")])
 def test_invalid_arguments_are_rejected(kwargs):
     with pytest.raises(ValueError):

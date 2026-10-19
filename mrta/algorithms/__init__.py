@@ -6,7 +6,7 @@ implements initial() and update() and sets `name`, then add it to ALGORITHMS.
 from .base import Algorithm
 from .greedy import Greedy
 
-# Algorithms available by name in run(), the sweep and the GUI.
+# Algorithms available by name in run(), scripts.collect and the GUI.
 ALGORITHMS: dict[str, type[Algorithm]] = {
     Greedy.name: Greedy,
 }

@@ -53,7 +53,7 @@ class Viewer:
         self.step = 0
         self.playing = False
         self.algorithm = tk.StringVar(value=algorithm or next(iter(ALGORITHMS)))
-        self.lam = tk.StringVar(value="1")
+        self.lam = tk.StringVar(value="0.5")
         self.robots = tk.IntVar(value=4)
         self.seed = tk.IntVar(value=0)
 
@@ -119,7 +119,7 @@ class Viewer:
                 row=row, column=0, sticky="w", pady=1)
             self.stats[key] = ttk.Label(table, style="Panel.TLabel")
             self.stats[key].grid(row=row, column=1, sticky="w", padx=(16, 0), pady=1)
-        ttk.Label(panel, text="J = Σw + λΣe, the objective being minimised",
+        ttk.Label(panel, text="J = (1 − λ)Σw + λΣe, the objective being minimised",
                   style="Muted.Panel.TLabel").pack(anchor="w", pady=(6, 0))
         return panel
 
@@ -248,7 +248,8 @@ class Viewer:
         self.stats["served"].configure(text=f"{len(served)} / {len(known)}")
         self.stats["wait"].configure(text=f"{wait} time units")
         self.stats["dist"].configure(text=f"{dist} cells")
-        self.stats["J"].configure(text=f"{wait} + {res.lam:g} × {dist} = {wait + res.lam * dist:g}")
+        self.stats["J"].configure(text=f"{1 - res.lam:g} × {wait} + {res.lam:g} × {dist} = "
+                                       f"{(1 - res.lam) * wait + res.lam * dist:g}")
         self.stats["replans"].configure(text=f"{index}")
         done = "  (end)" if step == self.t_end else ""
         self.time_label.configure(text=f"Time: {step} / {self.t_end}{done}")

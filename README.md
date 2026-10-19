@@ -16,7 +16,8 @@ pip install -r requirements.txt
 
 pytest -q                      # run the tests
 python -m scripts.gui          # interactive viewer
-python -m scripts.sweep_lambda # wait vs energy across λ
+python -m scripts.collect      # run the experiments, write results/*.csv
+python -m scripts.plot         # summary table and plots from results/
 ```
 
 ## Running
@@ -31,15 +32,39 @@ Shows the map with each robot's planned tour (dashed), the remaining tours and
 mission stats on the right, and the settings (algorithm, λ, robots, scenario)
 below. Keys: space = play/pause, ← / → = step, Home = reset.
 
-### λ sweep
+### Experiments
 
 ```bash
-python -m scripts.sweep_lambda --seeds 10 --robots 4
+python -m scripts.collect
+python -m scripts.plot
 ```
 
-Runs each algorithm for λ in `0, 1, 3, 10, 30, 100` on random scenarios and
-writes `results/sweep.csv` (one row per run) and `results/tradeoff.png` (energy
-vs wait). See `--help` for all options.
+`collect` runs each algorithm for λ in `0, 0.5, 0.75, 0.9, 0.97, 0.99` on 100
+random scenarios and writes three CSVs to `results/`, linked by a `run` id:
+
+- `runs.csv`: one row per run (scenario, algorithm, λ, J, wait, energy, ...)
+- `robots.csv`: one row per robot per run (tour length)
+- `tasks.csv`: one row per served task per run (level H/L, wait)
+
+`plot` prints the mean of each metric per algorithm and λ and writes:
+
+- `tradeoff.png`: mean energy vs mean wait, one point per λ
+- `wait_by_level.png`: box plots of task wait per λ, high- vs low-level tasks
+- `tour_lengths.png`: box plots of robot tour length per λ, with the share of
+  robots that never leave the depot
+
+To compare problem sizes, give `--high` (sensors) and `--robots` several values;
+every combination runs on the same seeds:
+
+```bash
+python -m scripts.collect --high 5 10 20 40 --robots 2 4 8 --out results/grid
+python -m scripts.plot --results results/grid
+```
+
+This adds `grid_tradeoff.png` and `grid_robots_used.png` (one panel per sensor
+count, one line per robot count) and puts the plots above for each combination
+in a subfolder such as `sensors10_robots4/`. See `--help` on either script for
+all options.
 
 ### From Python
 
@@ -47,7 +72,7 @@ vs wait). See `--help` for all options.
 from mrta import make_instance, run
 
 inst = make_instance(seed=0)
-res = run(inst, m=4, lam=1, algorithm="greedy")
+res = run(inst, m=4, lam=0.5, algorithm="greedy")
 print(res.objective, res.mean_wait, res.energy)
 ```
 
@@ -55,16 +80,53 @@ The default scenario is an 80 × 40 area with the depot in the middle of the
 shore (bottom edge) and 10 sensors spread along the coast. Each sensor may hide
 a cluster of 1–6 low-level tasks within 6 moves of it.
 
+## Parameters
+
+Each parameter can be set as a `scripts.collect` flag or as an argument in
+Python. In `collect`, `--high`, `--robots`, `--lam` and `--algorithm` take
+several values and every combination is run; the rest take one value, so to
+compare those, run `collect` once per value with a different `--out` folder.
+
+### Scenario (`make_instance`)
+
+| Parameter | `collect` flag | Python | Default | What it does |
+|---|---|---|---|---|
+| Sensors (high-level tasks) | `--high` | `n_high` | 10 | The coast is split into this many equal sections, each with one sensor near its middle. |
+| Cluster probability | `--reveal-prob` | `reveal_prob` | 0.6 | Chance that a sensor hides a cluster of low-level tasks, revealed when a robot visits it. |
+| Max cluster size | `--max-cluster-size` | `max_cluster_size` | 6 | Each cluster has a random size from 1 to this (fewer if there aren't enough free cells nearby). |
+| Cluster radius | `--cluster-radius` | `cluster_radius` | 6 | Low-level tasks lie within this many moves of their sensor, inside its section of the coast. |
+| Width | `--width` | `width` | 80 | Length of the coast in cells. |
+| Height | `--height` | `height` | 40 | Distance inland in cells. |
+| Seed | `--seeds N` (runs seeds 0 to N−1) | `seed` | 100 seeds / 0 | Which random layout to generate. |
+| Obstacles | – | `obstacles` | none | Set of blocked cells; only cells reachable from the depot are used. |
+| Depot | – | `depot` | middle of the shore | Where every robot starts and ends. |
+
+On average a scenario has `n_high × reveal_prob × (1 + max_cluster_size) / 2`
+low-level tasks: about 21 with the defaults, so about 31 tasks in all.
+
+### Mission (`run`)
+
+| Parameter | `collect` flag | Python | Default | What it does |
+|---|---|---|---|---|
+| Robots | `--robots` | `m` | 4 | Fleet size. All robots start at the depot. |
+| λ | `--lam` | `lam` | all six values / 0.5 | Weight on energy in J; 1 − λ is the weight on waiting. |
+| Horizon | `--horizon` | `horizon` | 1000 | Time step at which the simulation stops. Tasks not served by then are left out of `tasks.csv`. |
+| Algorithm | `--algorithm` | `algorithm` | `greedy` | Planner for steps 1a and 3a (see below). |
+
+In the viewer (`scripts.gui`) you can change the algorithm, λ, robots (1–8) and
+scenario (seed). The other parameters stay at their defaults.
+
 ## How it works
 
 Robots choose tours $\Pi = \{\pi_1, \dots, \pi_m\}$ over the known tasks
 $\mathcal{T} = T_H \cup T_L$ to minimise
 
-$$J = \sum_{t \in \mathcal{T}} w(t, \pi) + \lambda \sum_{i=1}^{m} e(\pi_i), \qquad \lambda \ge 0,$$
+$$J = (1 - \lambda) \sum_{t \in \mathcal{T}} w(t, \pi) + \lambda \sum_{i=1}^{m} e(\pi_i), \qquad 0 \le \lambda \le 1,$$
 
 where $w(t, \pi)$ is the time at which task $t$ is served (counted from the start
 of the mission) and $e(\pi_i)$ is robot $i$'s moves, including the return to the
-depot.
+depot. $\lambda = 0$ minimises waiting only and $\lambda = 1$ energy only. Because
+waiting sums over every task, the trade-off happens close to $\lambda = 1$.
 
 An algorithm plans tours over $T_H$ at the start (step 1a). Robots then move one
 cell per time step; when a sensor reveals a cluster, the algorithm updates the
@@ -86,7 +148,8 @@ mrta/
   sim.py             the method loop and Result
 scripts/
   gui.py             viewer
-  sweep_lambda.py    λ sweep
+  collect.py         runs the experiments, writes the CSVs
+  plot.py            summary table and plots from those CSVs
 tests/
   test_mrta.py
 ```
@@ -102,10 +165,10 @@ from .base import Algorithm
 class MyAlgo(Algorithm):
     name = "my_algo"
 
-    def initial(self, starts, step, tasks):                     # step 1a
-        ...                                                     # return one tour per robot
-    def update(self, starts, step, tours, pending, revealed):   # step 3a
-        ...                                                     # tours covering all of pending
+    def initial(self, positions, step, tasks):                     # step 1a
+        ...                                                        # return one tour per robot
+    def update(self, positions, step, tours, pending, revealed):   # step 3a
+        ...                                                        # tours covering all of pending
 ```
 
 Then add it to `ALGORITHMS` in `mrta/algorithms/__init__.py`. Inside an

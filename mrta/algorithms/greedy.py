@@ -11,21 +11,21 @@ class Greedy(Algorithm):
     """
     name = "greedy"
 
-    def initial(self, starts, step, tasks):
-        return self.insert_all(starts, step, [[] for _ in starts], tasks)
+    def initial(self, positions, step, tasks):
+        return self.insert_all(positions, step, [[] for _ in positions], tasks)
 
-    def update(self, starts, step, tours, pending, revealed):
-        return self.insert_all(starts, step, tours, revealed)
+    def update(self, positions, step, tours, pending, revealed):
+        return self.insert_all(positions, step, tours, revealed)
 
-    def insert_all(self, starts, step, tours: Tours, tasks) -> Tours:
+    def insert_all(self, positions, step, tours: Tours, tasks) -> Tours:
         """Repeatedly insert the task whose best insertion is cheapest. Returns new tours."""
         tours = [list(tour) for tour in tours]
         remaining = list(tasks)
         while remaining:
-            arrs = [self.objective.arrivals(s, step, tour) for s, tour in zip(starts, tours)]
+            arrs = [self.objective.arrivals(p, step, tour) for p, tour in zip(positions, tours)]
             best = None
             for task in remaining:
-                delta, i, k = self.best_insertion(starts, step, tours, arrs, task)
+                delta, i, k = self.best_insertion(positions, step, tours, arrs, task)
                 if best is None or delta < best[0]:
                     best = (delta, task, i, k)
             _, task, i, k = best
@@ -33,12 +33,12 @@ class Greedy(Algorithm):
             remaining.remove(task)
         return tours
 
-    def best_insertion(self, starts, step, tours: Tours, arrs, task):
+    def best_insertion(self, positions, step, tours: Tours, arrs, task):
         """(delta, robot, index) of the cheapest place to insert task."""
         best = None
-        for i, (start, tour) in enumerate(zip(starts, tours)):
+        for i, (position, tour) in enumerate(zip(positions, tours)):
             for k in range(len(tour) + 1):
-                delta = self.objective.insertion_delta(start, step, tour, arrs[i], task, k)
+                delta = self.objective.insertion_delta(position, step, tour, arrs[i], task, k)
                 if best is None or delta < best[0]:
                     best = (delta, i, k)
         return best
