@@ -52,9 +52,9 @@ ROBOT_BLUES = [BLUES[0], BLUES[4], BLUES[2], BLUES[6]]
 LINESTYLES = [dict(linestyle="-", marker="o"), dict(linestyle="--", marker="s"),
               dict(linestyle=":", marker="^"), dict(linestyle="-.", marker="D")]
 KEYS = ["run", "algorithm", "lam", "n_high", "robots"]
-# Lambdas shown in the box and bar charts: no trade-off, the middle, and where robots
-# go idle and waits climb.
-SHOWN_LAMBDAS = [0, 0.5, 0.8, 0.9, 0.99]
+# Lambdas shown in the box and bar charts: no trade-off, a little weight on energy, the
+# middle, and where robots go idle and waits climb.
+SHOWN_LAMBDAS = [0, 0.25, 0.5, 0.8, 0.9, 0.99]
 
 
 def main():
@@ -73,6 +73,15 @@ def main():
     summary = runs.groupby(["n_high", "robots", "algorithm", "lam"])[["objective", "mean_wait", "energy"]].mean()
     summary.index.names = ["high-level", "robots", "algorithm", "λ"]
     print(summary.rename(columns={"objective": "J", "mean_wait": "mean wait"}).round(1).to_string(), "\n")
+    # How many robots leave the depot per run: the tour bars average this away, and it
+    # varies most where greedy switches from spreading work to sending one robot.
+    working = (robots.tour_length > 0).groupby([robots.run, robots.n_high, robots.robots, robots.algorithm,
+                                                 robots.lam]).sum()
+    working = working.groupby(level=["n_high", "robots", "algorithm", "lam"]).describe()[
+        ["min", "25%", "50%", "75%", "max"]].astype(int)
+    working.index.names = ["high-level", "robots", "algorithm", "λ"]
+    print("Robots that leave the depot per run")
+    print(working.rename(columns={"50%": "median"}).to_string(), "\n")
     # Panel titles: the high-level task count and the mean number of low-level tasks
     # its instances hide (every one is revealed, since every sensor gets visited).
     low = (runs.known - runs.n_high).groupby(runs.n_high).mean()
