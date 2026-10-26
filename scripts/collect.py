@@ -12,7 +12,7 @@ changes and every option, so a results folder can be traced back to the code
 and settings that made it.
 
     python -m scripts.collect
-    python -m scripts.collect --seeds 30 --high 10 --robots 4
+    python -m scripts.collect --seeds 30 --robots 4
 """
 import argparse
 import csv
@@ -33,7 +33,7 @@ def main():
     defaults = {name: p.default for name, p in inspect.signature(make_instance).parameters.items()}
     ap = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     ap.add_argument("--seeds", type=int, default=100, help="number of random scenarios")
-    ap.add_argument("--high", type=int, nargs="+", default=[10, 30],
+    ap.add_argument("--high", type=int, nargs="+", default=[30],
                     help="number(s) of sensors (high-level tasks)")
     ap.add_argument("--robots", type=int, nargs="+", default=[4, 8], help="number(s) of robots m")
     ap.add_argument("--lam", type=float, nargs="+", default=LAMBDAS, help="lambda value(s), each in [0, 1]")

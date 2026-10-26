@@ -4,7 +4,7 @@ import itertools
 import pytest
 
 from mrta import ALGORITHMS, Algorithm, Grid, Instance, Objective, Task, make_instance, run
-from mrta.algorithms import Greedy
+from mrta.algorithms import Greedy, GreedyReassign
 
 
 def brute_force_cost(objective, positions, tasks):
@@ -158,6 +158,17 @@ def test_greedy_update_keeps_existing_tours_and_adds_each_task_once():
     tours = greedy.update([(0, 0), (0, 0)], 0, existing, existing[0] + new, new)
     assert served_ids(tours) == [0, 1, 2]
     assert existing == [[existing[0][0]], []]          # input tours are not modified
+
+
+def test_greedy_reassign_update_replans_all_pending_from_scratch():
+    objective = Objective(Grid(8, 8), depot=(0, 0), lam=0.5)
+    positions = [(0, 0), (0, 0)]
+    old = Task(0, (2, 2), "H")
+    new = [Task(1, (5, 5), "L"), Task(2, (1, 6), "L")]
+    existing = [[], [old]]                            # a placement greedy would not choose
+    tours = GreedyReassign(objective).update(positions, 0, existing, [old] + new, new)
+    assert tours == GreedyReassign(objective).initial(positions, 0, [old] + new)
+    assert existing == [[], [old]]                    # input tours are not modified
 
 
 @pytest.mark.parametrize("lam", [0.5, 0.9])
