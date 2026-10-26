@@ -6,12 +6,14 @@
 3.      T_L, T_H <- check if T_H locations were reached
 3a.     if T_L is not empty: assign T_L u T_H, update tours pi_1..pi_m
 4.      move all robots along pi_1..pi_m (a robot with an empty tour heads
-        back to the depot)
+        where the idle policy sends it: back to the depot by default)
 The mission ends early when every known task is served and every robot is
 back at the depot.
 
 Steps 1a and 3a are delegated to an Algorithm (see mrta/algorithms/), chosen
 by name (a key of ALGORITHMS) or passed in directly as an Algorithm subclass.
+Where idle robots go in step 4 is up to an IdlePolicy (see mrta/idle.py), chosen
+separately by name (a key of IDLE_POLICIES) or passed in as a policy object.
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ import time
 from dataclasses import dataclass, field
 
 from .algorithms import ALGORITHMS, Algorithm
+from .idle import IDLE_POLICIES, IdlePolicy
 from .objective import Objective, Tours
 from .problem import Cell, Instance, Task
 
@@ -33,6 +36,7 @@ LAMBDAS = [0, 0.25, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99]
 @dataclass
 class Result:
     algorithm: str
+    idle: str                 # name of the idle policy
     lam: float
     objective: float          # J = (1 - lam) * total_wait + lam * energy
     total_wait: int
@@ -67,12 +71,15 @@ class Result:
 
 
 def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
-        algorithm: str | type[Algorithm] = "greedy", record: bool = False) -> Result:
+        algorithm: str | type[Algorithm] = "greedy", idle: str | IdlePolicy = "home",
+        record: bool = False) -> Result:
     """Simulate one mission. The instance is not modified, so it can be reused."""
     algo_cls = _resolve_algorithm(algorithm)
+    policy = _resolve_idle(idle)
     _validate(instance, m, lam, horizon)
     grid, depot = instance.grid, instance.depot
     algo = algo_cls(Objective(grid, depot, lam))
+    policy.start(instance)
 
     pos: list[Cell] = [depot] * m
     moves = [0] * m
@@ -113,8 +120,9 @@ def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
         if step == horizon or (not pending and all(p == depot for p in pos)):
             break
 
-        for i in range(m):                                                # 4
-            goal = tours[i][0].pos if tours[i] else depot
+        idle_goals = policy.goals(list(pos), tours, list(pending))        # 4
+        for i in range(m):
+            goal = tours[i][0].pos if tours[i] else idle_goals[i]
             if pos[i] != goal:
                 pos[i] = grid.next_step(pos[i], goal)
                 moves[i] += 1
@@ -128,7 +136,7 @@ def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
     total_wait = sum(done_at.get(task, horizon) for task in known)
 
     return Result(
-        algorithm=algo.name, lam=lam,
+        algorithm=algo.name, idle=policy.name, lam=lam,
         objective=(1 - lam) * total_wait + lam * energy,
         total_wait=total_wait, energy=energy, tour_lengths=tour_lengths,
         served=len(done_at), known=len(known),
@@ -162,6 +170,14 @@ def _resolve_algorithm(algorithm: str | type[Algorithm]) -> type[Algorithm]:
             raise ValueError(f"algorithm must be one of {tuple(ALGORITHMS)}, got {algorithm!r}")
         return ALGORITHMS[algorithm]
     return algorithm
+
+
+def _resolve_idle(idle: str | IdlePolicy) -> IdlePolicy:
+    if isinstance(idle, str):
+        if idle not in IDLE_POLICIES:
+            raise ValueError(f"idle must be one of {tuple(IDLE_POLICIES)}, got {idle!r}")
+        return IDLE_POLICIES[idle]()
+    return idle
 
 
 def _validate(instance: Instance, m: int, lam: float, horizon: int) -> None:

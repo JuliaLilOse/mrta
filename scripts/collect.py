@@ -1,9 +1,11 @@
-"""Run every algorithm for each lambda, sensor count and robot count over several random
-instances and save the raw results. Every combination runs on the same seeds.
+"""Run every algorithm and idle policy (by default all but loiter) for each lambda, sensor
+count and robot count over several random instances and save the raw results. Every
+combination runs on the same seeds.
 
 Writes three CSVs to the output folder (plot them with scripts/plot.py), linked by `run`:
 
-    runs.csv     one row per run: scenario, algorithm, lambda, J, wait, energy
+    runs.csv     one row per run: scenario, algorithm, idle policy (and its alpha),
+                 lambda, J, wait, energy
     robots.csv   one row per robot per run: its tour length
     tasks.csv    one row per served task per run: its level (H/L) and wait
 
@@ -13,6 +15,7 @@ and settings that made it.
 
     python -m scripts.collect
     python -m scripts.collect --seeds 30 --robots 4
+    python -m scripts.collect --idle home loiter pseudo_depot    # with the loiter control
 """
 import argparse
 import csv
@@ -23,9 +26,10 @@ import os
 import shlex
 import subprocess
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime
 
-from mrta import ALGORITHMS, LAMBDAS, make_instance, run
+from mrta import ALGORITHMS, IDLE_POLICIES, LAMBDAS, PseudoDepot, make_instance, run
 
 
 def main():
@@ -39,6 +43,13 @@ def main():
     ap.add_argument("--lam", type=float, nargs="+", default=LAMBDAS, help="lambda value(s), each in [0, 1]")
     ap.add_argument("--algorithm", nargs="+", choices=list(ALGORITHMS), default=list(ALGORITHMS),
                     help="algorithm(s) to run")
+    # loiter is left out by default: it barely differs from going home, so it is only a
+    # control for pseudo_depot (does waiting in the field help, or where it waits?).
+    ap.add_argument("--idle", nargs="+", choices=list(IDLE_POLICIES), default=["home", "pseudo_depot"],
+                    help="idle policy(ies) to run with each algorithm")
+    ap.add_argument("--alpha", type=float, nargs="+", default=[0.5],
+                    help="pseudo-depot position(s), each in [0, 1]: 0 at the depot, 1 in the "
+                         "middle of its side's sensors (pseudo_depot policy only)")
     ap.add_argument("--width", type=int, default=defaults["width"], help="grid width (length of the coast)")
     ap.add_argument("--height", type=int, default=defaults["height"], help="grid height")
     ap.add_argument("--reveal-prob", type=float, default=defaults["reveal_prob"],
@@ -49,26 +60,35 @@ def main():
                     help="max moves from a sensor to its low-level tasks")
     ap.add_argument("--horizon", type=int, default=1000, help="time at which the simulation stops")
     ap.add_argument("--out", default="results", help="output folder")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count(),
+                    help="scenarios run in parallel (1 = one at a time)")
     args = ap.parse_args()
     if args.seeds < 1:
         ap.error("--seeds must be at least 1")
+    if args.jobs < 1:
+        ap.error("--jobs must be at least 1")
+    if not all(0 <= alpha <= 1 for alpha in args.alpha):
+        ap.error("--alpha values must be between 0 and 1")
+    # Every idle policy once, except pseudo_depot, once per alpha; alpha is blank for the others.
+    idles = [(name, alpha) for name in args.idle
+             for alpha in (args.alpha if name == PseudoDepot.name else [None])]
     os.makedirs(args.out, exist_ok=True)
 
+    # Each scenario (seed, sensor count) runs in its own process; results come back in
+    # scenario order, so run ids are the same whatever the number of jobs.
+    scenarios = list(itertools.product(range(args.seeds), args.high))
     runs, robots, tasks = [], [], []
-    for seed, n_high in itertools.product(range(args.seeds), args.high):
-        scenario = dict(width=args.width, height=args.height, n_high=n_high,
-                        reveal_prob=args.reveal_prob, max_cluster_size=args.max_cluster_size,
-                        cluster_radius=args.cluster_radius)
-        inst = make_instance(seed=seed, **scenario)
-        for m, algo, lam in itertools.product(args.robots, args.algorithm, args.lam):
-            res = run(inst, m=m, lam=lam, horizon=args.horizon, algorithm=algo)
-            run_id = len(runs)
-            runs.append(dict(run=run_id, seed=seed, algorithm=algo, lam=lam, robots=m, **scenario,
-                             objective=res.objective, mean_wait=res.mean_wait, energy=res.energy,
-                             served=res.served, known=res.known))
-            robots += [dict(run=run_id, robot=i, tour_length=length)
-                       for i, length in enumerate(res.tour_lengths, start=1)]
-            tasks += [dict(run=run_id, level=task.level, wait=wait) for task, wait in res.done_at.items()]
+    with ProcessPoolExecutor(args.jobs) as pool:
+        results = pool.map(run_scenario, scenarios, itertools.repeat(args), itertools.repeat(idles))
+        for done, scenario_runs in enumerate(results, start=1):
+            for run_row, tour_lengths, waits in scenario_runs:
+                run_id = len(runs)
+                runs.append(dict(run=run_id, **run_row))
+                robots += [dict(run=run_id, robot=i, tour_length=length)
+                           for i, length in enumerate(tour_lengths, start=1)]
+                tasks += [dict(run=run_id, level=level, wait=wait) for level, wait in waits]
+            print(f"\r{done}/{len(scenarios)} scenarios", end="", flush=True)
+    print()
 
     for name, rows in (("runs", runs), ("robots", robots), ("tasks", tasks)):
         write_csv(os.path.join(args.out, f"{name}.csv"), rows)
@@ -82,6 +102,26 @@ def main():
     unserved = sum(r["known"] - r["served"] for r in runs)
     if unserved:
         print(f"note: {unserved} known tasks were not served by the horizon and are not in tasks.csv")
+
+
+def run_scenario(scenario, args, idles):
+    """Every combination of robots, algorithm, idle policy and lambda on one instance.
+    Returns, per run, its runs.csv row (without the run id), its tour lengths and the
+    (level, wait) of each served task."""
+    seed, n_high = scenario
+    params = dict(width=args.width, height=args.height, n_high=n_high,
+                  reveal_prob=args.reveal_prob, max_cluster_size=args.max_cluster_size,
+                  cluster_radius=args.cluster_radius)
+    inst = make_instance(seed=seed, **params)
+    out = []
+    for m, algo, (idle, alpha), lam in itertools.product(args.robots, args.algorithm, idles, args.lam):
+        policy = PseudoDepot(alpha) if idle == PseudoDepot.name else idle
+        res = run(inst, m=m, lam=lam, horizon=args.horizon, algorithm=algo, idle=policy)
+        row = dict(seed=seed, algorithm=algo, idle=idle, alpha=alpha, lam=lam, robots=m, **params,
+                   objective=res.objective, mean_wait=res.mean_wait, energy=res.energy,
+                   served=res.served, known=res.known)
+        out.append((row, res.tour_lengths, [(task.level, wait) for task, wait in res.done_at.items()]))
+    return out
 
 
 def git_state():

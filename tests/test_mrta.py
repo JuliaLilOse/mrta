@@ -5,6 +5,7 @@ import pytest
 
 from mrta import ALGORITHMS, Algorithm, Grid, Instance, Objective, Task, make_instance, run
 from mrta.algorithms import Greedy, GreedyReassign
+from mrta.idle import IDLE_POLICIES, PseudoDepot, pseudo_depots
 
 
 def brute_force_cost(objective, positions, tasks):
@@ -185,12 +186,14 @@ def test_greedy_is_near_optimal_on_tiny_instances(seed, lam):
 
 # ---- simulation --------------------------------------------------------------
 
+@pytest.mark.parametrize("idle", list(IDLE_POLICIES))
 @pytest.mark.parametrize("algorithm", list(ALGORITHMS))
-def test_simulation_serves_everything_and_reveals_clusters(algorithm):
+def test_simulation_serves_everything_and_reveals_clusters(algorithm, idle):
     inst = make_instance(n_high=8, reveal_prob=1.0, max_cluster_size=3, seed=1)
-    res = run(inst, m=3, lam=0.5, algorithm=algorithm)
+    res = run(inst, m=3, lam=0.5, algorithm=algorithm, idle=idle)
     assert res.known == len(inst.all_tasks)          # every cluster was revealed
     assert res.served == res.known
+    assert res.mission_end < 1000                    # everyone made it home before the horizon
     assert 1 <= res.replans <= 8                     # simultaneous reveals share one replan
     assert res.objective == 0.5 * res.total_wait + 0.5 * res.energy
     assert res.total_wait == sum(res.done_at.values())
@@ -274,6 +277,66 @@ def test_empty_instance_and_zero_horizon():
 
     res = run(make_instance(n_high=3, seed=0), m=1, horizon=0)
     assert res.served == 0 and res.energy == 0 and res.mission_end == 0
+
+
+# ---- idle policies -----------------------------------------------------------
+
+def test_loitering_robot_waits_until_every_sensor_is_visited():
+    # Depot in the middle of a corridor: robot 0 serves the near sensor at time 2,
+    # robot 1 the far one at time 5.
+    near, far = Task(0, (3, 0), "H"), Task(1, (10, 0), "H")
+    inst = Instance(Grid(11, 1), depot=(5, 0), high_tasks=[near, far])
+    loiter = run(inst, m=2, lam=0, idle="loiter", record=True)
+    assert loiter.idle == "loiter"
+    assert loiter.served_by == {near: 0, far: 1}
+    assert loiter.trajectories[0][2:6] == [(3, 0)] * 4      # waits at the sensor until time 5
+    assert loiter.trajectories[0][6] == (4, 0)              # then heads home
+    assert loiter.trajectories[0][-1] == (5, 0)
+    home = run(inst, m=2, lam=0, record=True)
+    assert home.idle == "home"
+    assert home.trajectories[0][3] == (4, 0)                # heads home straight away
+
+
+def pseudo_depot_instance():
+    """Depot in the middle of the shore, two sensors on each side."""
+    left = (Task(0, (2, 8), "H"), Task(1, (4, 6), "H"))
+    right = (Task(2, (16, 8), "H"), Task(3, (20, 10), "H"))
+    return Instance(Grid(21, 11), depot=(10, 0), high_tasks=left + right), left, right
+
+
+def test_pseudo_depots_sit_partway_between_the_depot_and_each_side():
+    inst, left, right = pseudo_depot_instance()
+    # middles (3, 7) and (18, 9); alpha = 0.5 gives (6.5, 3.5) and (14, 4.5), ties to the lower cell
+    assert pseudo_depots(inst, 0.5) == ([(6, 3), (14, 4)], [left, right])
+    assert pseudo_depots(inst, 1)[0] == [(3, 7), (18, 9)]
+    assert pseudo_depots(inst, 0)[0] == [(10, 0), (10, 0)]
+    only_left = Instance(inst.grid, inst.depot, left)
+    assert pseudo_depots(only_left, 0.5) == ([(6, 3)], [left])
+    with pytest.raises(ValueError, match="alpha"):
+        PseudoDepot(alpha=1.5)
+
+
+def test_pseudo_depot_keeps_one_robot_per_point_while_its_side_has_unvisited_sensors():
+    inst, left, right = pseudo_depot_instance()
+    policy = PseudoDepot(alpha=0.5)
+    policy.start(inst)
+    points, depot = [(6, 3), (14, 4)], (10, 0)
+    # Three idle robots: the nearest takes each point, the third goes home.
+    positions = [(3, 7), (17, 8), (10, 0)]
+    pending = list(left + right)
+    assert policy.goals(positions, [[], [], []], pending) == {0: points[0], 1: points[1], 2: depot}
+    # Robot 0 is given work: its point frees up and the idle robot 2 takes it.
+    assert policy.goals(positions, [[left[0]], [], []], pending) == {1: points[1], 2: points[0]}
+    # Robot 0 is idle again, but the point stays with robot 2.
+    assert policy.goals(positions, [[], [], []], pending) == {0: depot, 1: points[1], 2: points[0]}
+    # The left sensors are visited: nothing more can appear there, so its robot goes home.
+    assert policy.goals(positions, [[], [], []], list(right)) == {0: depot, 1: points[1], 2: depot}
+    assert policy.goals(positions, [[], [], []], []) == {0: depot, 1: depot, 2: depot}
+
+
+def test_unknown_idle_policy_is_rejected():
+    with pytest.raises(ValueError, match="idle"):
+        run(make_instance(n_high=3, seed=0), idle="no_such_policy")
 
 
 # ---- algorithms --------------------------------------------------------------

@@ -2,10 +2,11 @@
 
     python -m scripts.gui                       # algorithm chosen in the window
     python -m scripts.gui --algorithm greedy    # start with this algorithm
+    python -m scripts.gui --idle pseudo_depot        # and/or this idle policy
 
-A Tkinter window with the map (matplotlib) in the middle, time controls on top,
-each robot's current tour and the mission stats on the right, and the settings
-below.
+A Tkinter window with the time controls and then the settings on top, the map
+(matplotlib) below them, and each robot's current tour and the mission stats on
+the right.
 1 time unit = the time a robot needs to move one grid cell. Changing a setting
 reruns the mission. Keys: space = play/pause, ← / → = step, Home = reset.
 """
@@ -21,7 +22,8 @@ from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 
-from mrta import ALGORITHMS, LAMBDAS, make_instance, run
+from mrta import ALGORITHMS, IDLE_POLICIES, LAMBDAS, PseudoDepot, make_instance, run
+from mrta.idle import pseudo_depots
 
 HORIZON = 1000
 STEPS_PER_SECOND = 10   # playback speed
@@ -40,7 +42,7 @@ matplotlib.rcParams.update({"font.family": "serif", "font.serif": SERIF,
 
 
 class Viewer:
-    def __init__(self, root: tk.Tk, algorithm: str | None = None):
+    def __init__(self, root: tk.Tk, algorithm: str | None = None, idle: str | None = None):
         self.root = root
         root.title("MRTA simulator")
         family = next((f for f in SERIF if f in tkfont.families()), "TkDefaultFont")
@@ -52,18 +54,20 @@ class Viewer:
         self.step = 0
         self.playing = False
         self.algorithm = tk.StringVar(value=algorithm or next(iter(ALGORITHMS)))
+        self.idle = tk.StringVar(value=idle or next(iter(IDLE_POLICIES)))
         self.lam = tk.StringVar(value="0.5")
         self.robots = tk.IntVar(value=4)
         self.seed = tk.IntVar(value=0)
 
         root.columnconfigure(0, weight=1)
         root.columnconfigure(1, minsize=PANEL_WIDTH)        # fixed, so the map never shifts
-        root.rowconfigure(1, weight=1)
+        root.rowconfigure(3, weight=1)
+        # Controls on top (time, then settings), the run below.
         self.build_toolbar().grid(row=0, column=0, columnspan=2, sticky="ew", padx=12, pady=(10, 4))
-        self.build_map().grid(row=1, column=0, sticky="nsew", padx=(12, 6))
-        self.build_side_panel().grid(row=1, column=1, sticky="nsew", padx=(6, 12))
-        ttk.Separator(self.root).grid(row=2, column=0, columnspan=2, sticky="ew", padx=12, pady=(8, 0))
-        self.build_settings().grid(row=3, column=0, columnspan=2, sticky="ew", padx=12, pady=(6, 12))
+        self.build_settings().grid(row=1, column=0, columnspan=2, sticky="ew", padx=12, pady=(4, 0))
+        ttk.Separator(self.root).grid(row=2, column=0, columnspan=2, sticky="ew", padx=12, pady=(8, 8))
+        self.build_map().grid(row=3, column=0, sticky="nsew", padx=(12, 6), pady=(0, 12))
+        self.build_side_panel().grid(row=3, column=1, sticky="nsew", padx=(6, 12), pady=(0, 12))
 
         root.bind("<space>", lambda _: self.toggle())
         root.bind("<Left>", lambda _: self.step_by(-1))
@@ -120,8 +124,7 @@ class Viewer:
         # Wait and distance are the two sums in the objective, so they carry its symbols.
         for row, (key, name) in enumerate([("served", "Tasks served"), ("wait", "Wait (Σw)"),
                                            ("dist", "Distance (Σe)"),
-                                           ("J", "Objective (J)"), ("replans", "Replans"),
-                                           ("handoffs", "Handoffs")]):
+                                           ("J", "Objective (J)"), ("replans", "Replans")]):
             ttk.Label(table, text=name, style="Panel.TLabel", foreground=MUTED).grid(
                 row=row, column=0, sticky="w", pady=1)
             self.stats[key] = ttk.Label(table, style="Panel.TLabel")
@@ -142,6 +145,8 @@ class Viewer:
         for label, widget in [
             ("Algorithm", ttk.Combobox(bar, textvariable=self.algorithm, values=list(ALGORITHMS),
                                        state="readonly", width=10)),
+            ("Idle", ttk.Combobox(bar, textvariable=self.idle, values=list(IDLE_POLICIES),
+                                  state="readonly", width=7)),
             ("λ (weight on energy)", ttk.Combobox(bar, textvariable=self.lam, state="readonly",
                                                   values=[f"{v:g}" for v in LAMBDAS], width=5)),
             ("Robots", ttk.Spinbox(bar, textvariable=self.robots, from_=1, to=8, width=4,
@@ -164,7 +169,7 @@ class Viewer:
             return                                   # half-typed number; wait for a valid one
         self.inst = make_instance(seed=seed)
         self.res = run(self.inst, m=m, lam=float(self.lam.get()), horizon=HORIZON,
-                       algorithm=self.algorithm.get(), record=True)
+                       algorithm=self.algorithm.get(), idle=self.idle.get(), record=True)
         self.t_end = len(self.res.trajectories[0]) - 1
         self.names = task_names(self.inst)
         self.setup_map()
@@ -199,6 +204,11 @@ class Viewer:
         dx, dy = self.inst.depot
         ax.scatter([dx], [dy], marker="s", s=150, facecolor="none", edgecolor=INK,
                    linewidth=1.5, zorder=2)
+        pseudo_depot = self.idle.get() == PseudoDepot.name
+        if pseudo_depot:                             # where idle robots wait (default alpha)
+            points, _ = pseudo_depots(self.inst, PseudoDepot().alpha)
+            ax.scatter([p[0] for p in points], [p[1] for p in points], marker="D", s=90,
+                       facecolor="none", edgecolor=INK, linewidth=1.2, linestyle=(0, (2, 1)), zorder=2)
 
         self.high_art = ax.scatter([], [], marker="s", s=40, zorder=3)
         self.low_art = ax.scatter([], [], marker="o", s=28, zorder=3)
@@ -216,15 +226,20 @@ class Viewer:
         def key(marker, size, face, edge, style="", width=1.2):
             return Line2D([], [], linestyle=style, marker=marker, markersize=size, color=edge,
                           markerfacecolor=face, markeredgecolor=edge, markeredgewidth=width)
-        ax.legend([key("s", 6, INK, INK), key("o", 5, MUTED, MUTED), key("s", 6, "none", FAINT),
+        handles = [key("s", 6, INK, INK), key("o", 5, MUTED, MUTED), key("s", 6, "none", FAINT),
                    key("o", 7, ROBOT_COLORS[0], "white"),
                    key("", 0, "none", ROBOT_COLORS[0], style="-", width=2),
                    key("", 0, "none", ROBOT_COLORS[0], style=(0, (3, 2))),
-                   key("s", 9, "none", INK, width=1.5)],
-                  ["sensor ($T_H$)", "low-level task ($T_L$)", "served", "robot",
-                   "path travelled", "planned tour", "depot $D$"],
-                  loc="upper center", bbox_to_anchor=(0.5, -0.01), ncol=7, frameon=False,
-                  fontsize=11, handletextpad=0.4, columnspacing=1.4)
+                   key("s", 9, "none", INK, width=1.5)]
+        labels = ["sensor ($T_H$)", "low-level task ($T_L$)", "served", "robot",
+                  "path travelled", "planned tour", "depot $D$"]
+        if pseudo_depot:
+            handles.append(key("D", 7, "none", INK))
+            labels.append("pseudo-depot")
+        ax.legend(handles, labels,
+                  loc="upper center", bbox_to_anchor=(0.5, -0.01), ncol=len(labels), frameon=False,
+                  fontsize=10 if pseudo_depot else 11, handletextpad=0.4,
+                  columnspacing=0.9 if pseudo_depot else 1.4)            # the pseudo-depot entry makes it wider
 
     def task_label(self, task, g):
         """Small name label beside a task, on whichever side keeps it inside the map."""
@@ -261,10 +276,6 @@ class Viewer:
         self.stats["J"].configure(text=f"{1 - res.lam:g} × {wait} + {res.lam:g} × {dist} = "
                                        f"{(1 - res.lam) * wait + res.lam * dist:g}")
         self.stats["replans"].configure(text=f"{index}")
-        # A handoff: a low-level task served by a robot other than the one that revealed it.
-        served_low = [t for t in served if t.level == "L"]
-        handoffs = sum(res.served_by[t] != res.discovered_by[t] for t in served_low)
-        self.stats["handoffs"].configure(text=f"{handoffs} of {len(served_low)} served low-level tasks")
         done = "  (end)" if step == self.t_end else ""
         self.time_label.configure(text=f"Time: {step} / {self.t_end}{done}")
         if round(float(self.time_scale.get())) != step:
@@ -391,9 +402,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--algorithm", choices=list(ALGORITHMS),
                     help="algorithm for steps 1a and 3a to start with")
+    ap.add_argument("--idle", choices=list(IDLE_POLICIES),
+                    help="idle policy (where robots with no tasks go) to start with")
     args = ap.parse_args()
     root = tk.Tk()
-    Viewer(root, args.algorithm)
+    Viewer(root, args.algorithm, args.idle)
     root.mainloop()
 
 
