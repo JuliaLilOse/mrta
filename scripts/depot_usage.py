@@ -17,6 +17,10 @@ seeds as scripts.collect and writes to the output folder:
                     head_start    for a called trip, how many moves closer the robot was
                                   to its first task than the depot is
                     first_trip_unused_robot  the robot had never had a task before this trip
+                    side_unvisited, side_sensors  unvisited / all sensors on the point's
+                                  side when the trip started
+                    nearest_unvisited, median_unvisited  moves from the point to the
+                                  nearest / median unvisited sensor on its side then
     summary.csv   per algorithm, robot count and lambda: trips per run, % of trips unused,
                   % of parked robots never called from a point, and the unused trips'
                   extra moves as % of fleet energy
@@ -27,6 +31,7 @@ seeds as scripts.collect and writes to the output folder:
 import argparse
 import itertools
 import os
+from statistics import median
 
 import pandas as pd
 from concurrent.futures import ProcessPoolExecutor
@@ -53,9 +58,13 @@ class TripLog(PseudoDepot):
                 self.close(robot, positions, tours)
         for robot, k in after.items():
             if before.get(robot) != k:
+                left = [self.grid.dist(self.points[k], t.pos) for t in pending
+                        if t.level == "H" and t in self.sides[k]]
                 self.open[robot] = dict(robot=robot, point=k, start_step=self.step, moves=0,
                                         start_pos=positions[robot], reached=False,
-                                        first_trip_unused_robot=robot not in self.used)
+                                        first_trip_unused_robot=robot not in self.used,
+                                        side_unvisited=len(left), side_sensors=len(self.sides[k]),
+                                        nearest_unvisited=min(left), median_unvisited=median(left))
         for robot, trip in self.open.items():
             trip["reached"] |= positions[robot] == self.points[trip["point"]]
         self.used |= {i for i, tour in enumerate(tours) if tour}
