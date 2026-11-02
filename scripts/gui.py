@@ -204,7 +204,7 @@ class Viewer:
         dx, dy = self.inst.depot
         ax.scatter([dx], [dy], marker="s", s=150, facecolor="none", edgecolor=INK,
                    linewidth=1.5, zorder=2)
-        pseudo_depot = self.idle.get() == PseudoDepot.name
+        pseudo_depot = issubclass(IDLE_POLICIES[self.idle.get()], PseudoDepot)
         if pseudo_depot:                             # where idle robots wait (default alpha)
             points, _ = pseudo_depots(self.inst, PseudoDepot().alpha)
             ax.scatter([p[0] for p in points], [p[1] for p in points], marker="D", s=90,

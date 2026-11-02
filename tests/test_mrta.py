@@ -5,7 +5,7 @@ import pytest
 
 from mrta import ALGORITHMS, Algorithm, Grid, Instance, Objective, Task, make_instance, run
 from mrta.algorithms import Greedy, GreedyReassign
-from mrta.idle import IDLE_POLICIES, PseudoDepot, pseudo_depots
+from mrta.idle import IDLE_POLICIES, PseudoDepot, PseudoDepotUsed, pseudo_depots
 
 
 def brute_force_cost(objective, positions, tasks):
@@ -332,6 +332,18 @@ def test_pseudo_depot_keeps_one_robot_per_point_while_its_side_has_unvisited_sen
     # The left sensors are visited: nothing more can appear there, so its robot goes home.
     assert policy.goals(positions, [[], [], []], list(right)) == {0: depot, 1: points[1], 2: depot}
     assert policy.goals(positions, [[], [], []], []) == {0: depot, 1: depot, 2: depot}
+
+
+def test_pseudo_depot_used_keeps_robots_that_never_had_tasks_at_home():
+    inst, left, right = pseudo_depot_instance()
+    policy = PseudoDepotUsed(alpha=0.5)
+    policy.start(inst)
+    points, depot = [(6, 3), (14, 4)], (10, 0)
+    positions = [(3, 7), (17, 8), (10, 0)]
+    pending = list(left + right)
+    # Only robot 0 has had tasks, so robots 1 and 2 stay home.
+    assert policy.goals(positions, [[left[0]], [], []], pending) == {1: depot, 2: depot}
+    assert policy.goals(positions, [[], [], []], pending) == {0: points[0], 1: depot, 2: depot}
 
 
 def test_unknown_idle_policy_is_rejected():

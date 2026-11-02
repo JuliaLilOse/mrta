@@ -18,6 +18,7 @@ pytest -q                      # run the tests
 python -m scripts.gui          # interactive viewer
 python -m scripts.collect      # run the experiments, write results/*.csv
 python -m scripts.plot         # summary table and plots from results/
+python -m scripts.depot_usage  # how often robots parked at a pseudo-depot serve nothing
 ```
 
 ## Running
@@ -198,6 +199,8 @@ chosen separately from the algorithm, so any policy works with any algorithm:
   point while its side still has an unvisited sensor, so a helper is nearby when
   a cluster is revealed; free points go to the nearest idle robots, including
   robots that have not been used yet, and the other idle robots go home.
+- `pseudo_depot_used`: as `pseudo_depot`, but only robots that have already had
+  tasks may wait at a point; robots the algorithm never used stay home.
 
 A policy only uses what the robots know: the sensor positions and which tasks
 are still pending, never which sensors hide a cluster.
@@ -209,12 +212,13 @@ mrta/
   problem.py         grid, tasks, instances (make_instance)
   objective.py       scores tours under J
   algorithms/        steps 1a and 3a: base.py (interface), greedy.py, greedy_reassign.py
-  idle.py            idle policies for step 4: home, loiter, pseudo_depot
+  idle.py            idle policies for step 4: home, loiter, pseudo_depot, pseudo_depot_used
   sim.py             the method loop and Result
 scripts/
   gui.py             viewer
   collect.py         runs the experiments, writes the CSVs
   plot.py            summary table and plots from those CSVs
+  depot_usage.py     logs each pseudo-depot parking trip and whether the robot was called
 tests/
   test_mrta.py
 ```

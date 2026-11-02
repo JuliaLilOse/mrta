@@ -61,7 +61,7 @@ plt.rcParams.update({
 SERIES_COLORS = ["#9a9a9a", "#2a78d6", "#2a9d8f", "#9b7fd4", "#e87ba4", "#eda100"]
 # Legend names; an algorithm or idle policy without one is shown by its key.
 ALGO_LABELS = {"greedy": "Greedy", "greedy_reassign": "Reassign"}
-IDLE_LABELS = {"pseudo_depot": "pseudo-depot"}
+IDLE_LABELS = {"pseudo_depot": "pseudo-depot", "pseudo_depot_used": "pseudo-depot (used only)"}
 # Dark outlines, medians and lines between tour segments, visible on every fill.
 INK = "#333333"
 # A dash pattern per algorithm on top of its color, so lines stay apart in grayscale.

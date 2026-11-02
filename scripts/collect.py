@@ -49,7 +49,7 @@ def main():
                     help="idle policy(ies) to run with each algorithm")
     ap.add_argument("--alpha", type=float, nargs="+", default=[0.5],
                     help="pseudo-depot position(s), each in [0, 1]: 0 at the depot, 1 in the "
-                         "middle of its side's sensors (pseudo_depot policy only)")
+                         "middle of its side's sensors (pseudo-depot policies only)")
     ap.add_argument("--width", type=int, default=defaults["width"], help="grid width (length of the coast)")
     ap.add_argument("--height", type=int, default=defaults["height"], help="grid height")
     ap.add_argument("--reveal-prob", type=float, default=defaults["reveal_prob"],
@@ -69,9 +69,9 @@ def main():
         ap.error("--jobs must be at least 1")
     if not all(0 <= alpha <= 1 for alpha in args.alpha):
         ap.error("--alpha values must be between 0 and 1")
-    # Every idle policy once, except pseudo_depot, once per alpha; alpha is blank for the others.
+    # Every idle policy once, except the pseudo-depot ones, once per alpha; alpha is blank for the others.
     idles = [(name, alpha) for name in args.idle
-             for alpha in (args.alpha if name == PseudoDepot.name else [None])]
+             for alpha in (args.alpha if issubclass(IDLE_POLICIES[name], PseudoDepot) else [None])]
     os.makedirs(args.out, exist_ok=True)
 
     # Each scenario (seed, sensor count) runs in its own process; results come back in
@@ -115,7 +115,7 @@ def run_scenario(scenario, args, idles):
     inst = make_instance(seed=seed, **params)
     out = []
     for m, algo, (idle, alpha), lam in itertools.product(args.robots, args.algorithm, idles, args.lam):
-        policy = PseudoDepot(alpha) if idle == PseudoDepot.name else idle
+        policy = IDLE_POLICIES[idle](alpha) if alpha is not None else idle
         res = run(inst, m=m, lam=lam, horizon=args.horizon, algorithm=algo, idle=policy)
         row = dict(seed=seed, algorithm=algo, idle=idle, alpha=alpha, lam=lam, robots=m, **params,
                    objective=res.objective, mean_wait=res.mean_wait, energy=res.energy,
