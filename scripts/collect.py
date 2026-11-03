@@ -59,6 +59,8 @@ def main():
     ap.add_argument("--cluster-radius", type=int, default=defaults["cluster_radius"],
                     help="max moves from a sensor to its low-level tasks")
     ap.add_argument("--horizon", type=int, default=1000, help="time at which the simulation stops")
+    ap.add_argument("--service-time", type=int, default=0,
+                    help="fixed non-preemptive service duration for each low-level task")
     ap.add_argument("--out", default="results", help="output folder")
     ap.add_argument("--jobs", type=int, default=os.cpu_count(),
                     help="scenarios run in parallel (1 = one at a time)")
@@ -67,6 +69,8 @@ def main():
         ap.error("--seeds must be at least 1")
     if args.jobs < 1:
         ap.error("--jobs must be at least 1")
+    if args.service_time < 0:
+        ap.error("--service-time must be nonnegative")
     if not all(0 <= alpha <= 1 for alpha in args.alpha):
         ap.error("--alpha values must be between 0 and 1")
     # Every idle policy once, except the pseudo-depot ones, once per alpha; alpha is blank for the others.
@@ -86,7 +90,8 @@ def main():
                 runs.append(dict(run=run_id, **run_row))
                 robots += [dict(run=run_id, robot=i, tour_length=length)
                            for i, length in enumerate(tour_lengths, start=1)]
-                tasks += [dict(run=run_id, level=level, wait=wait) for level, wait in waits]
+                tasks += [dict(run=run_id, level=level, wait=wait, start_time=start,
+                               revealed_at=reveal) for level, wait, start, reveal in waits]
             print(f"\r{done}/{len(scenarios)} scenarios", end="", flush=True)
     print()
 
@@ -116,11 +121,16 @@ def run_scenario(scenario, args, idles):
     out = []
     for m, algo, (idle, alpha), lam in itertools.product(args.robots, args.algorithm, idles, args.lam):
         policy = IDLE_POLICIES[idle](alpha) if alpha is not None else idle
-        res = run(inst, m=m, lam=lam, horizon=args.horizon, algorithm=algo, idle=policy)
+        res = run(inst, m=m, lam=lam, horizon=args.horizon, algorithm=algo, idle=policy,
+                  service_time=args.service_time)
         row = dict(seed=seed, algorithm=algo, idle=idle, alpha=alpha, lam=lam, robots=m, **params,
                    objective=res.objective, mean_wait=res.mean_wait, energy=res.energy,
-                   served=res.served, known=res.known)
-        out.append((row, res.tour_lengths, [(task.level, wait) for task, wait in res.done_at.items()]))
+                   served=res.served, known=res.known, service_time=args.service_time,
+                   mean_start_wait=res.mean_start_wait, mission_end=res.mission_end,
+                   makespan=res.makespan, plan_seconds=res.plan_seconds)
+        out.append((row, res.tour_lengths,
+                    [(task.level, wait, res.started_at[task], res.revealed_at.get(task, 0))
+                     for task, wait in res.done_at.items()]))
     return out
 
 

@@ -8,14 +8,14 @@ A task's wait depends on the tour pi it is in: a tour starts at its robot's
 current cell, visits its tasks in order, and (for costing) returns to the
 depot. Robots move one cell per unit of time, so
 
-    w(t, pi) = step0 + grid distance along pi up to task t
+    w(t, pi) = step0 + travel along pi + service through task t
     e(pi_i)  = moves to the last task + moves back to the depot
 
 where step0 is the time at which the tour is planned (0 for the initial tours),
 so every task's wait counts from time 0.
 
 This is a multi-vehicle traveling repairman problem (MVTRP): because the
-objective sums wait (arrival) times, the order of a tour matters, not just
+objective sums completion times (arrivals when service is zero), the order matters, not just
 which tasks it contains.
 """
 from __future__ import annotations
@@ -28,16 +28,31 @@ Tours = list[list[Task]]
 class Objective:
     """Scores tours on a given grid, depot and lambda."""
 
-    def __init__(self, grid: Grid, depot: Cell, lam: float):
+    def __init__(self, grid: Grid, depot: Cell, lam: float, service_time: int = 0):
         self.grid = grid
         self.depot = depot
         self.lam = lam
+        if not isinstance(service_time, int) or service_time < 0:
+            raise ValueError('service_time must be a nonnegative integer')
+        self.service_time = service_time
+        self.active: dict[int, Task] = {}
+        self.remaining: dict[Task, int] = {}
+
+    def duration(self, task: Task) -> int:
+        """Full service for unstarted L tasks; remaining service for active tasks."""
+        return self.remaining.get(task, self.service_time if task.level == 'L' else 0)
+
+    def locked_prefix(self, tour: list[Task]) -> int:
+        """A task in service must stay at the head of its current robot's tour."""
+        return int(bool(tour) and tour[0] in self.remaining)
 
     def arrivals(self, position: Cell, step0: int, tour: list[Task]) -> list[int]:
-        """Time at which the robot reaches each task of its tour."""
+        """Predicted completion times (arrival times when service_time is zero)."""
         times, pos, at = [], position, step0
         for task in tour:
             at += self.grid.dist(pos, task.pos)
+            if self.service_time:
+                at += self.duration(task)
             pos = task.pos
             times.append(at)
         return times
@@ -48,6 +63,8 @@ class Objective:
         wait = sum(arr)
         last = tour[-1].pos if tour else position
         energy = (arr[-1] - step0 if tour else 0) + self.grid.dist(last, self.depot)
+        if self.service_time:
+            energy -= sum(self.duration(task) for task in tour)
         return (1 - self.lam) * wait + self.lam * energy
 
     def total_cost(self, positions: list[Cell], step0: int, tours: Tours) -> float:
@@ -60,11 +77,12 @@ class Objective:
         d = self.grid.dist
         prev = position if k == 0 else tour[k - 1].pos
         at_prev = step0 if k == 0 else arr[k - 1]
-        wait = at_prev + d(prev, task.pos)
+        duration = self.duration(task) if self.service_time else 0
+        wait = at_prev + d(prev, task.pos) + duration
         if k < len(tour):
             nxt = tour[k].pos
             detour = d(prev, task.pos) + d(task.pos, nxt) - d(prev, nxt)
             # every later task is delayed by the detour
-            return (1 - self.lam) * (wait + detour * (len(tour) - k)) + self.lam * detour
+            return (1 - self.lam) * (wait + (detour + duration) * (len(tour) - k)) + self.lam * detour
         extra = d(prev, task.pos) + d(task.pos, self.depot) - d(prev, self.depot)
         return (1 - self.lam) * wait + self.lam * extra

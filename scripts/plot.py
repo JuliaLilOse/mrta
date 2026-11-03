@@ -3,7 +3,7 @@
 Each algorithm + idle policy pair collected is one series (e.g. "Greedy +
 pseudo-depot"; the home policy adds nothing to the name, and α is added only when
 several were collected, e.g. "Greedy + pseudo-depot (α = 0.25)"). Prints the
-mean J, wait and energy per scenario, series and lambda, and writes four figures
+mean J, wait and energy per scenario, series and lambda, and writes five figures
 comparing the series, each covering every robot count collected (one set per
 high-level task count if several were run, named e.g. tradeoff_30.png). The
 figures have no titles, so they can go into a paper with their own captions:
@@ -26,6 +26,11 @@ figures have no titles, so they can go into a paper with their own captions:
                        instance, in %, per lambda: one panel per robot count, one line
                        per other series with its 95% confidence band; the reference is
                        the zero line, and below it is better
+    frontier.png       extra mean wait over the reference's mean trade-off curve at
+                       equal energy, in %, per lambda: one panel per robot count, one
+                       line per other series with its 95% band from resampling seeds;
+                       above zero, the reference gets the same wait for less energy at
+                       another lambda; the legend sits inside the first panel, top left
 
 The box and bar charts show only the lambdas in SHOWN_LAMBDAS, to stay readable.
 --algorithm and --idle plot only some of the series.
@@ -60,8 +65,10 @@ plt.rcParams.update({
 # reference, in gray, then blue, teal, purple, pink and amber.
 SERIES_COLORS = ["#9a9a9a", "#2a78d6", "#2a9d8f", "#9b7fd4", "#e87ba4", "#eda100"]
 # Legend names; an algorithm or idle policy without one is shown by its key.
-ALGO_LABELS = {"greedy": "Greedy", "greedy_reassign": "Reassign"}
-IDLE_LABELS = {"pseudo_depot": "pseudo-depot", "pseudo_depot_used": "pseudo-depot (used only)"}
+ALGO_LABELS = {"greedy": "Greedy", "greedy_reassign": "Reassign", "greedy_ls": "Local search",
+               "greedy_ls_extended": "Local search + swaps/pairs"}
+IDLE_LABELS = {"pseudo_depot": "pseudo-depot", "pseudo_depot_used": "pseudo-depot (used only)",
+               "halfway_home": "halfway home"}
 # Dark outlines, medians and lines between tour segments, visible on every fill.
 INK = "#333333"
 # A dash pattern per algorithm on top of its color, so lines stay apart in grayscale.
@@ -80,11 +87,18 @@ def main():
     ap.add_argument("--out", help="folder for the plots (default: the results folder)")
     ap.add_argument("--algorithm", nargs="+", help="plot only these algorithms (default: all collected)")
     ap.add_argument("--idle", nargs="+", help="plot only these idle policies (default: all collected)")
+    ap.add_argument("--service-time", type=int, help="select one service duration from a service-time study")
     args = ap.parse_args()
     out = args.out or args.results
     os.makedirs(out, exist_ok=True)
 
     runs = pd.read_csv(os.path.join(args.results, "runs.csv"))
+    if 'service_time' not in runs:
+        runs['service_time'] = 0
+    if args.service_time is not None:
+        runs = runs[runs.service_time == args.service_time]
+    if runs.service_time.nunique() > 1:
+        ap.error('multiple service durations: select one with --service-time to avoid mixing scenarios')
     if "idle" not in runs:                       # collected before idle policies existed
         runs = runs.assign(idle="home", alpha=float("nan"))
     if args.algorithm:
@@ -144,12 +158,13 @@ def main():
         plot_wait(pick(tasks), series, rows, colors, shown, path("wait"))
         plot_tour_lengths(pick(robots), series, rows, colors, shown, path("tour_lengths"))
         plot_objective(pick(runs), series, colors, lams, path("objective"))
+        plot_frontier(pick(runs), series, colors, lams, path("frontier"))
         # For the caption: the mean number of low-level tasks the instances hide (every
         # one is revealed, since every sensor gets visited).
         low = (pick(runs).known - n_high).mean()
         print(f"{n_high} high-level tasks, ~{low:.0f} low-level: "
               f"wrote {path('tradeoff')}, {path('wait')}, {path('tour_lengths')}, "
-              f"{path('objective')}")
+              f"{path('objective')}, {path('frontier')}")
 
 
 def series_name(algorithm, idle, alpha, show_alpha):
@@ -265,6 +280,78 @@ def plot_objective(runs, series, colors, lams, path):
     # legend goes there, one series per line.
     handles, _ = axes[0][0].get_legend_handles_labels()
     axes[0][0].legend(handles=handles, loc="lower left", fontsize=7, handlelength=2.4,
+                      handletextpad=0.5, borderaxespad=0.6, markerscale=0.9)
+    finish_panels(fig, "λ (weight on energy)", None, None, path)
+
+
+def frontier_excess(runs, series, lams, resamples=1000):
+    """Each other series' mean wait, per robot count and lambda, as a % above the
+    reference series' (series[0]) mean trade-off curve at the series' mean energy. The
+    curve is the best mean wait the reference reaches with at most that much energy
+    over its lambdas, linear between them; below the reference's lowest energy there
+    is no comparison (NaN). Comparing mean curves, not each instance's, keeps the
+    reference from picking its luckiest lambda per instance. The 95% band comes from
+    resampling the seeds (all series together, so they stay paired by instance)."""
+    rng = np.random.default_rng(0)
+    out = []
+    for m, group in runs.groupby("robots"):
+        names = [name for name in series if name in set(group.series)]
+        cols = pd.MultiIndex.from_product([names, lams])
+        table = group.pivot_table(index="seed", columns=["series", "lam"],
+                                  values=["energy", "mean_wait"])
+        table = pd.concat([table["energy"].reindex(columns=cols),
+                           table["mean_wait"].reindex(columns=cols)], axis=1).dropna()
+        n = len(table)
+        energy = table.iloc[:, :len(cols)].to_numpy().reshape(n, len(names), len(lams))
+        wait = table.iloc[:, len(cols):].to_numpy().reshape(n, len(names), len(lams))
+
+        def excess(seeds):
+            e, w = energy[seeds].mean(axis=0), wait[seeds].mean(axis=0)
+            order = np.argsort(e[0])
+            curve = np.interp(e[1:], e[0][order], np.minimum.accumulate(w[0][order]), left=np.nan)
+            return 100 * (w[1:] / curve - 1)
+
+        point = excess(np.arange(n))
+        boots = np.stack([excess(rng.integers(0, n, n)) for _ in range(resamples)])
+        lo, hi = np.nanpercentile(boots, [2.5, 97.5], axis=0)
+        for i, name in enumerate(names[1:]):
+            for j, lam in enumerate(lams):
+                out.append(dict(robots=m, series=name, lam=lam, mean=point[i, j], lo=lo[i, j], hi=hi[i, j]))
+    return pd.DataFrame(out).set_index(["robots", "series", "lam"])
+
+
+def plot_frontier(runs, series, colors, lams, path):
+    """Extra mean wait over the reference series' mean trade-off curve at equal energy,
+    in %, per lambda: one panel per robot count, one line per other series with its 95%
+    confidence band. Above zero, the reference reaches the same wait with less energy
+    by running at another lambda."""
+    stats = frontier_excess(runs, series, lams)
+    print("Extra wait over", series[0], "at equal energy (%)")
+    table = stats["mean"].unstack("lam").round(1)
+    table.columns.name, table.index.names = "λ", ["robots", "series"]
+    print(table.to_string(), "\n")
+    ms = sorted(runs.robots.unique())
+    x = range(len(lams))
+    fig, axes = plt.subplots(1, len(ms), figsize=(0.6 + 3.2 * len(ms), 2.8), squeeze=False,
+                             sharey=True)
+    for ax, m in zip(axes[0], ms):
+        ax.axhline(0, color=colors[series[0]], linewidth=1.5, zorder=2, label=series[0])
+        for i, (name, style) in enumerate(zip(series, LINESTYLES)):
+            if i == 0:
+                continue
+            pts = stats.loc[(m, name)].reindex(lams)
+            ax.fill_between(x, pts["lo"], pts["hi"], color=colors[name], alpha=0.18,
+                            linewidth=0, zorder=1)
+            ax.plot(x, pts["mean"], color=colors[name], linewidth=1.5, markersize=4,
+                    markeredgecolor=INK, markeredgewidth=0.6, label=name,
+                    zorder=3 + len(series) - i, **style)
+        ax.set_title(f"{m} robots", fontweight="bold")
+        lambda_axis(ax, lams)
+    axes[0][0].set_ylabel(f"Extra wait over {series[0]}\nat equal energy (%)")
+    # The gaps grow with lambda, leaving the upper left of the first panel empty: the
+    # legend goes there, one series per line.
+    handles, _ = axes[0][0].get_legend_handles_labels()
+    axes[0][0].legend(handles=handles, loc="upper left", fontsize=7, handlelength=2.4,
                       handletextpad=0.5, borderaxespad=0.6, markerscale=0.9)
     finish_panels(fig, "λ (weight on energy)", None, None, path)
 

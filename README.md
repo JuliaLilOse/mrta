@@ -156,6 +156,7 @@ low-level tasks: about 21 with the defaults, so about 31 tasks in all.
 | Robots | `--robots` | `m` | 4 8 / 4 | Fleet size. All robots start at the depot. |
 | λ | `--lam` | `lam` | all nine values / 0.5 | Weight on energy in J; 1 − λ is the weight on waiting. |
 | Horizon | `--horizon` | `horizon` | 1000 | Time step at which the simulation stops. Tasks not served by then are left out of `tasks.csv`. |
+| L service duration | `--service-time` | `service_time` | 0 | Integer time units per low-level task. Started service is non-preemptive; high-level sensor service remains zero. |
 | Algorithm | `--algorithm` | `algorithm` | all / `greedy` | Planner for steps 1a and 3a (see below). |
 | Idle policy | `--idle` | `idle` | `home pseudo_depot` / `home` | Where a robot with no tasks goes (see below). |
 | Pseudo-depot α | `--alpha` | `idle=PseudoDepot(alpha=...)` | 0.5 | How far the pseudo-depots sit from the depot: 0 at the depot, 1 in the middle of their side's sensors. `pseudo_depot` only. |
@@ -170,7 +171,7 @@ $\mathcal{T} = T_H \cup T_L$ to minimise
 
 $$J = (1 - \lambda) \sum_{t \in \mathcal{T}} w(t, \pi) + \lambda \sum_{i=1}^{m} e(\pi_i), \qquad 0 \le \lambda \le 1,$$
 
-where $w(t, \pi)$ is the time at which task $t$ is served (counted from the start
+where $w(t, \pi)$ is the time at which task $t$ finishes service (counted from the start
 of the mission) and $e(\pi_i)$ is robot $i$'s moves, including the return to the
 depot. $\lambda = 0$ minimises waiting only and $\lambda = 1$ energy only. Because
 waiting sums over every task, the trade-off happens close to $\lambda = 1$.
@@ -187,6 +188,11 @@ Algorithms:
 - `greedy_reassign`: the same insertion, but on a reveal drop the tours and
   reassign every unserved task from scratch. Comparing it with `greedy` shows
   what never moving a placed task costs.
+- `greedy_ls`: improve Greedy's plan with task relocations within/between routes
+  and route reversals, accepting only changes that lower J.
+- `greedy_ls_extended`: additionally swap tasks and move consecutive two-task
+  blocks within/between routes (in either order). After an accepted move, repeat
+  the original local search; stop when none of the four move types lowers J.
 
 Idle policies decide where a robot with an empty tour goes (step 4). They are
 chosen separately from the algorithm, so any policy works with any algorithm:
@@ -194,6 +200,10 @@ chosen separately from the algorithm, so any policy works with any algorithm:
 - `home`: head straight back to the depot.
 - `loiter`: wait where the robot finished, until every sensor has been visited
   (after that no cluster can appear), then go home.
+- `halfway_home`: when a robot becomes idle, choose a fixed stop halfway along
+  a shortest route home (rounding odd distances toward home). Wait there until
+  every sensor has been visited, then finish returning. A new assignment cancels
+  the stop. If no new assignment arrives, the pause adds no return distance.
 - `pseudo_depot`: one pseudo-depot on each side of the depot, partway (α) between
   the depot and the middle of that side's sensors. One idle robot waits at each
   point while its side still has an unvisited sensor, so a helper is nearby when
@@ -212,7 +222,7 @@ mrta/
   problem.py         grid, tasks, instances (make_instance)
   objective.py       scores tours under J
   algorithms/        steps 1a and 3a: base.py (interface), greedy.py, greedy_reassign.py
-  idle.py            idle policies for step 4: home, loiter, pseudo_depot, pseudo_depot_used
+  idle.py            idle policies for step 4: home, loiter, halfway_home, pseudo_depot, pseudo_depot_used
   sim.py             the method loop and Result
 scripts/
   gui.py             viewer
@@ -260,7 +270,32 @@ class MyPolicy(IdlePolicy):
 
 ## Assumptions
 
-- 4-connected grid, one move per time step, no service time, no collisions.
+- 4-connected grid, one move per time step, no collisions.
+- Service duration defaults to zero. With positive `service_time`, a robot stays
+  at an L task until its fixed service duration elapses. Every planner includes
+  service in predicted completion times; tasks in progress remain at their
+  robot's route head, and only their remaining duration is charged at replans.
 - A robot only serves tasks in its own tour; an idle robot goes where the idle
-  policy sends it (the depot by default). Waiting costs no energy.
+  policy sends it (the depot by default). Waiting and service cost no movement energy.
 - The mission ends when all known tasks are served and robots are home, or at the horizon.
+
+## Service-time experiment
+
+```bash
+python -m scripts.service_study --seeds 30 --service-times 0 5 20 --jobs 8
+python -m scripts.plot --results results/service_times_30 --service-time 5 --out results/service_times_30/service_5
+```
+
+The study compares Greedy + home, local search + home, extended local search +
+home, and Reassign + the original pseudo-depot (α = 0.5). Each duration uses the
+same seeds and λ values, with 4 and 8 robots. A horizon of 10,000 prevents lengthy
+service from being cut off, and incomplete missions fail the study explicitly.
+Per-seed checkpoints support resuming an interrupted run with unchanged settings.
+`tasks.csv` retains `wait` as completion time from mission start, and adds
+`start_time`, `revealed_at`, `response_time` (discovery to service start), and
+`service_duration`. `runs.csv` includes mean start time and mean L response time.
+The objective remains completion-based; service time is never counted as travel.
+Select a single duration when plotting, to avoid mixing different service regimes.
+To collect only an additional configuration, pass an exact pair, for example
+`--configurations greedy_reassign:home --out results/reassign_service_home_30_new`.
+This avoids rerunning the other configurations when adding a control.

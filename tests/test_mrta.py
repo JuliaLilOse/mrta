@@ -5,7 +5,7 @@ import pytest
 
 from mrta import ALGORITHMS, Algorithm, Grid, Instance, Objective, Task, make_instance, run
 from mrta.algorithms import Greedy, GreedyReassign
-from mrta.idle import IDLE_POLICIES, PseudoDepot, PseudoDepotUsed, pseudo_depots
+from mrta.idle import IDLE_POLICIES, HalfwayHome, PseudoDepot, PseudoDepotUsed, pseudo_depots
 
 
 def brute_force_cost(objective, positions, tasks):
@@ -148,6 +148,72 @@ def test_insertion_delta_matches_full_recompute():
     for k in range(len(tour) + 1):
         full = p.tour_cost(position, step0, tour[:k] + [new] + tour[k:]) - base
         assert p.insertion_delta(position, step0, tour, arr, new, k) == pytest.approx(full)
+
+
+@pytest.mark.parametrize('duration', [5, 20])
+def test_service_completion_cost_and_insertion_do_not_charge_service_as_movement(duration):
+    obj = Objective(Grid(8, 8), (0, 0), 0.7, service_time=duration)
+    a, b = Task(0, (3, 0), 'L'), Task(1, (3, 4), 'H')
+    assert obj.arrivals((0, 0), 0, [a, b]) == [3 + duration, 7 + duration]
+    assert obj.tour_cost((0, 0), 0, [a, b]) == pytest.approx(0.3*(10 + 2*duration) + 0.7*14)
+    obj.remaining = {a: 2}
+    tour = [a, b, Task(2, (1, 5), 'L')]
+    arr = obj.arrivals(a.pos, 10, tour)
+    assert arr[0] == 12  # service already performed is not charged again
+    new = Task(3, (4, 2), 'L')
+    for k in range(1, len(tour) + 1):
+        full = obj.tour_cost(a.pos, 10, tour[:k] + [new] + tour[k:]) - obj.tour_cost(a.pos, 10, tour)
+        assert obj.insertion_delta(a.pos, 10, tour, arr, new, k) == pytest.approx(full)
+
+
+@pytest.mark.parametrize('algorithm', list(ALGORITHMS))
+def test_positive_service_duration_matches_hand_computed_single_robot_mission(algorithm):
+    a, b = Task(1, (1, 0), 'L'), Task(2, (3, 0), 'L')
+    high = Task(0, (1, 0), 'H', cluster=(a, b))
+    inst = Instance(Grid(8, 1), (0, 0), [high])
+    result = run(inst, m=1, lam=0.5, algorithm=algorithm, service_time=5, record=True)
+    assert result.started_at == {high: 1, a: 1, b: 8}
+    assert result.done_at == {high: 1, a: 6, b: 13}
+    assert result.energy == 6
+    assert result.total_wait == 20
+    assert result.total_start_wait == 10
+    assert result.mission_end == 16
+    assert result.trajectories[0][1:7] == [(1, 0)]*6
+
+
+@pytest.mark.parametrize('base', list(ALGORITHMS.values()))
+def test_replanning_during_service_keeps_task_and_uses_remaining_duration(base):
+    a, b = Task(2, (0, 0), 'L'), Task(3, (2, 0), 'L')
+    h0, h1 = Task(0, (0, 0), 'H', cluster=(a,)), Task(1, (2, 0), 'H', cluster=(b,))
+    seen = []
+    class Observed(base):
+        def initial(self, positions, step, tasks):
+            return [[h0], [h1]]
+        def update(self, positions, step, tours, pending, revealed):
+            if step == 0:
+                return Greedy.update(self, positions, step, tours, pending, revealed)
+            assert self.objective.active == {0: a}
+            assert self.objective.remaining == {a: 3}
+            new = super().update(positions, step, tours, pending, revealed)
+            assert new[0][0] is a
+            seen.append(step)
+            return new
+    result = run(Instance(Grid(5, 1), (0, 0), [h0, h1]), m=2,
+                 algorithm=Observed, service_time=5)
+    assert seen == [2]
+    assert result.started_at[a] == 0 and result.done_at[a] == 5
+    assert result.served_by[a] == 0
+    assert result.served == 4
+
+
+def test_service_in_progress_at_horizon_is_not_completed_early():
+    child = Task(1, (0, 0), 'L')
+    inst = Instance(Grid(2, 1), (0, 0), [Task(0, (0, 0), 'H', cluster=(child,))])
+    result = run(inst, m=1, service_time=5, horizon=3)
+    assert result.started_at[child] == 0
+    assert child not in result.done_at
+    assert result.served == 1 and result.known == 2
+    assert result.energy == 0 and result.total_wait == 3
 
 
 # ---- greedy ------------------------------------------------------------------
@@ -297,6 +363,45 @@ def test_loitering_robot_waits_until_every_sensor_is_visited():
     assert home.trajectories[0][3] == (4, 0)                # heads home straight away
 
 
+def test_halfway_home_waits_at_fixed_stop_without_extra_return_travel():
+    near, far = Task(0, (3, 0), "H"), Task(1, (10, 0), "H")
+    inst = Instance(Grid(11, 1), depot=(5, 0), high_tasks=[near, far])
+    half = run(inst, m=2, lam=0, idle="halfway_home", record=True)
+    home = run(inst, m=2, lam=0, idle="home")
+    assert half.done_at == home.done_at
+    assert half.energy == home.energy
+    assert half.trajectories[0][3:6] == [(4, 0)] * 3
+    assert half.trajectories[0][6] == inst.depot
+
+
+@pytest.mark.parametrize('start', [(0, 0), (0, 1), (5, 0)])
+def test_halfway_stop_is_on_shortest_path_even_with_obstacles(start):
+    inst = Instance(Grid(6, 4, {(2, 0), (2, 1)}), (5, 0), [Task(0, (0, 3), 'H')])
+    policy = HalfwayHome()
+    policy.start(inst)
+    stop = policy.goals([start], [[]], list(inst.high_tasks))[0]
+    d = inst.grid.dist(start, inst.depot)
+    assert inst.grid.dist(start, stop) == (d + 1) // 2
+    assert inst.grid.dist(start, stop) + inst.grid.dist(stop, inst.depot) == d
+    # Repeated calls do not move the target halfway closer each time.
+    assert policy.goals([stop], [[]], list(inst.high_tasks))[0] == stop
+
+
+def test_halfway_home_cancels_and_recomputes_stop_after_work_and_returns_after_exploration():
+    sensor = Task(0, (0, 4), 'H')
+    inst = Instance(Grid(7, 5), (6, 0), [sensor])
+    policy = HalfwayHome()
+    policy.start(inst)
+    assert policy.goals([(0, 0)], [[]], [sensor]) == {0: (3, 0)}
+    assert policy.goals([(3, 0)], [[sensor]], [sensor]) == {}
+    assert not policy.stops
+    assert policy.goals([(6, 4)], [[]], [sensor]) == {0: (6, 2)}
+    low = Task(1, (0, 0), 'L')
+    assert policy.goals([(6, 2)], [[]], [low]) == {0: inst.depot}
+    policy.start(inst)
+    assert not policy.stops
+
+
 def pseudo_depot_instance():
     """Depot in the middle of the shore, two sensors on each side."""
     left = (Task(0, (2, 8), "H"), Task(1, (4, 6), "H"))
@@ -362,6 +467,63 @@ class AllOnOne(Algorithm):
 
     def update(self, positions, step, tours, pending, revealed):
         return self.initial(positions, step, pending)
+
+
+@pytest.mark.parametrize("lam", [0, 0.5, 0.99])
+def test_local_search_never_plans_worse_than_greedy(lam):
+    inst = make_instance(n_high=12, seed=3)
+    objective = Objective(inst.grid, inst.depot, lam)
+    positions = [inst.depot, (5, 5), (30, 8)]
+    tasks = list(inst.high_tasks)
+    greedy = ALGORITHMS["greedy"](objective).initial(positions, 0, tasks)
+    improved = ALGORITHMS["greedy_ls"](objective).initial(positions, 0, tasks)
+    assert sorted(t.id for tour in improved for t in tour) == sorted(t.id for t in tasks)
+    assert objective.total_cost(positions, 0, improved) <= objective.total_cost(positions, 0, greedy)
+
+
+@pytest.mark.parametrize("lam", [0, 0.5, 1])
+def test_extended_local_search_preserves_tasks_and_improves_original_plan(lam):
+    inst = make_instance(n_high=8, seed=7)
+    obj = Objective(inst.grid, inst.depot, lam)
+    pos = [inst.depot, (5, 5), (30, 8)]
+    original = ALGORITHMS['greedy_ls'](obj).initial(pos, 12, list(inst.high_tasks))
+    before = [list(t) for t in original]
+    extended = ALGORITHMS['greedy_ls_extended'](obj)
+    improved = extended.improve(pos, 12, original)
+    assert original == before  # caller's plan is not mutated
+    assert served_ids(improved) == served_ids(original)
+    assert obj.total_cost(pos, 12, improved) <= obj.total_cost(pos, 12, original) + 1e-9
+    # Stopping means no improving move remains, including the original moves.
+    for move in (extended.relocate, extended.two_opt, extended.swap, extended.move_pair):
+        trial = [list(t) for t in improved]
+        assert not move(pos, 12, trial)
+        assert trial == improved
+
+
+def test_swap_can_exchange_tasks_between_robots():
+    obj = Objective(Grid(12, 2), (0, 0), 0.5)
+    algo = ALGORITHMS['greedy_ls_extended'](obj)
+    near, far = Task(0, (0, 0), 'H'), Task(1, (10, 0), 'L')
+    tours = [[far], [near]]
+    pos = [(0, 0), (10, 0)]
+    before = obj.total_cost(pos, 7, tours)
+    assert algo.swap(pos, 7, tours)
+    assert tours == [[near], [far]]
+    assert obj.total_cost(pos, 7, tours) < before
+
+
+def test_pair_move_can_escape_a_single_task_local_optimum():
+    obj = Objective(Grid(12, 2), (0, 0), 1)
+    algo = ALGORITHMS['greedy_ls_extended'](obj)
+    tasks = [Task(i, (10, 0), 'L') for i in range(2)]
+    pos = [(0, 0), (10, 0)]
+    tours = [list(tasks), []]
+    # Moving one leaves the source robot's entire detour in place.
+    assert not algo.relocate(pos, 0, tours)
+    before = obj.total_cost(pos, 0, tours)
+    assert algo.move_pair(pos, 0, tours)
+    assert tours == [[], tasks]
+    assert obj.total_cost(pos, 0, tours) < before
 
 
 def test_algorithm_names_match_their_keys():

@@ -5,6 +5,7 @@ paired with any algorithm (run(..., algorithm="greedy_reassign", idle="pseudo_de
 
     home           head back to the depot (the default)
     loiter         wait where it finished while some sensor is unvisited, then go home
+    halfway_home   travel halfway home, wait while some sensor is unvisited, then go home
     pseudo_depot   wait at a pseudo-depot partway between the depot and the sensors
                    on its side of the coast, one robot per point, while that side
                    still has an unvisited sensor; other idle robots go home
@@ -52,6 +53,35 @@ class Loiter(IdlePolicy):
     def goals(self, positions, tours, pending):
         wait = any(task.level == "H" for task in pending)
         return {i: positions[i] if wait else self.depot for i, tour in enumerate(tours) if not tour}
+
+
+class HalfwayHome(IdlePolicy):
+    """At the start of each idle spell, choose a fixed stop halfway home.
+
+    The stop is on a shortest return path (round odd distances toward home).
+    Stay there while any sensor is unvisited; otherwise return all the way.
+    A task assignment cancels the stop. Robots already home remain there.
+    With no further assignments, stopping adds no travel to the return home.
+    """
+    name = "halfway_home"
+
+    def start(self, instance):
+        super().start(instance)
+        self.stops: dict[int, Cell] = {}
+
+    def goals(self, positions, tours, pending):
+        idle = [i for i, tour in enumerate(tours) if not tour]
+        if not any(task.level == "H" for task in pending):
+            self.stops.clear()
+            return {i: self.depot for i in idle}
+        self.stops = {i: stop for i, stop in self.stops.items() if not tours[i]}
+        for i in idle:
+            if i not in self.stops:
+                stop = positions[i]
+                for _ in range((self.grid.dist(stop, self.depot) + 1) // 2):
+                    stop = self.grid.next_step(stop, self.depot)
+                self.stops[i] = stop
+        return {i: self.stops[i] for i in idle}
 
 
 class PseudoDepot(IdlePolicy):
@@ -137,6 +167,7 @@ def pseudo_depots(instance: Instance, alpha: float) -> tuple[list[Cell], list[tu
 IDLE_POLICIES: dict[str, type[IdlePolicy]] = {
     Home.name: Home,
     Loiter.name: Loiter,
+    HalfwayHome.name: HalfwayHome,
     PseudoDepot.name: PseudoDepot,
     PseudoDepotUsed.name: PseudoDepotUsed,
 }

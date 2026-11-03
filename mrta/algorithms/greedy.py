@@ -37,7 +37,7 @@ class Greedy(Algorithm):
         """(delta, robot, index) of the cheapest place to insert task."""
         best = None
         for i, (position, tour) in enumerate(zip(positions, tours)):
-            for k in range(len(tour) + 1):
+            for k in range(self.objective.locked_prefix(tour), len(tour) + 1):
                 delta = self.objective.insertion_delta(position, step, tour, arrs[i], task, k)
                 if best is None or delta < best[0]:
                     best = (delta, i, k)
