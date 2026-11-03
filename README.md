@@ -200,10 +200,6 @@ chosen separately from the algorithm, so any policy works with any algorithm:
 - `home`: head straight back to the depot.
 - `loiter`: wait where the robot finished, until every sensor has been visited
   (after that no cluster can appear), then go home.
-- `halfway_home`: when a robot becomes idle, choose a fixed stop halfway along
-  a shortest route home (rounding odd distances toward home). Wait there until
-  every sensor has been visited, then finish returning. A new assignment cancels
-  the stop. If no new assignment arrives, the pause adds no return distance.
 - `pseudo_depot`: one pseudo-depot on each side of the depot, partway (α) between
   the depot and the middle of that side's sensors. One idle robot waits at each
   point while its side still has an unvisited sensor, so a helper is nearby when
@@ -222,7 +218,7 @@ mrta/
   problem.py         grid, tasks, instances (make_instance)
   objective.py       scores tours under J
   algorithms/        steps 1a and 3a: base.py (interface), greedy.py, greedy_reassign.py
-  idle.py            idle policies for step 4: home, loiter, halfway_home, pseudo_depot, pseudo_depot_used
+  idle.py            idle policies for step 4: home, loiter, pseudo_depot, pseudo_depot_used
   sim.py             the method loop and Result
 scripts/
   gui.py             viewer

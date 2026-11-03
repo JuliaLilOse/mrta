@@ -5,7 +5,7 @@ import pytest
 
 from mrta import ALGORITHMS, Algorithm, Grid, Instance, Objective, Task, make_instance, run
 from mrta.algorithms import Greedy, GreedyReassign
-from mrta.idle import IDLE_POLICIES, HalfwayHome, PseudoDepot, PseudoDepotUsed, pseudo_depots
+from mrta.idle import IDLE_POLICIES, PseudoDepot, PseudoDepotUsed, pseudo_depots
 
 
 def brute_force_cost(objective, positions, tasks):
@@ -361,45 +361,6 @@ def test_loitering_robot_waits_until_every_sensor_is_visited():
     home = run(inst, m=2, lam=0, record=True)
     assert home.idle == "home"
     assert home.trajectories[0][3] == (4, 0)                # heads home straight away
-
-
-def test_halfway_home_waits_at_fixed_stop_without_extra_return_travel():
-    near, far = Task(0, (3, 0), "H"), Task(1, (10, 0), "H")
-    inst = Instance(Grid(11, 1), depot=(5, 0), high_tasks=[near, far])
-    half = run(inst, m=2, lam=0, idle="halfway_home", record=True)
-    home = run(inst, m=2, lam=0, idle="home")
-    assert half.done_at == home.done_at
-    assert half.energy == home.energy
-    assert half.trajectories[0][3:6] == [(4, 0)] * 3
-    assert half.trajectories[0][6] == inst.depot
-
-
-@pytest.mark.parametrize('start', [(0, 0), (0, 1), (5, 0)])
-def test_halfway_stop_is_on_shortest_path_even_with_obstacles(start):
-    inst = Instance(Grid(6, 4, {(2, 0), (2, 1)}), (5, 0), [Task(0, (0, 3), 'H')])
-    policy = HalfwayHome()
-    policy.start(inst)
-    stop = policy.goals([start], [[]], list(inst.high_tasks))[0]
-    d = inst.grid.dist(start, inst.depot)
-    assert inst.grid.dist(start, stop) == (d + 1) // 2
-    assert inst.grid.dist(start, stop) + inst.grid.dist(stop, inst.depot) == d
-    # Repeated calls do not move the target halfway closer each time.
-    assert policy.goals([stop], [[]], list(inst.high_tasks))[0] == stop
-
-
-def test_halfway_home_cancels_and_recomputes_stop_after_work_and_returns_after_exploration():
-    sensor = Task(0, (0, 4), 'H')
-    inst = Instance(Grid(7, 5), (6, 0), [sensor])
-    policy = HalfwayHome()
-    policy.start(inst)
-    assert policy.goals([(0, 0)], [[]], [sensor]) == {0: (3, 0)}
-    assert policy.goals([(3, 0)], [[sensor]], [sensor]) == {}
-    assert not policy.stops
-    assert policy.goals([(6, 4)], [[]], [sensor]) == {0: (6, 2)}
-    low = Task(1, (0, 0), 'L')
-    assert policy.goals([(6, 2)], [[]], [low]) == {0: inst.depot}
-    policy.start(inst)
-    assert not policy.stops
 
 
 def pseudo_depot_instance():
