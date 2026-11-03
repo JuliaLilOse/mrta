@@ -442,51 +442,6 @@ def test_local_search_never_plans_worse_than_greedy(lam):
     assert objective.total_cost(positions, 0, improved) <= objective.total_cost(positions, 0, greedy)
 
 
-@pytest.mark.parametrize("lam", [0, 0.5, 1])
-def test_extended_local_search_preserves_tasks_and_improves_original_plan(lam):
-    inst = make_instance(n_high=8, seed=7)
-    obj = Objective(inst.grid, inst.depot, lam)
-    pos = [inst.depot, (5, 5), (30, 8)]
-    original = ALGORITHMS['greedy_ls'](obj).initial(pos, 12, list(inst.high_tasks))
-    before = [list(t) for t in original]
-    extended = ALGORITHMS['greedy_ls_extended'](obj)
-    improved = extended.improve(pos, 12, original)
-    assert original == before  # caller's plan is not mutated
-    assert served_ids(improved) == served_ids(original)
-    assert obj.total_cost(pos, 12, improved) <= obj.total_cost(pos, 12, original) + 1e-9
-    # Stopping means no improving move remains, including the original moves.
-    for move in (extended.relocate, extended.two_opt, extended.swap, extended.move_pair):
-        trial = [list(t) for t in improved]
-        assert not move(pos, 12, trial)
-        assert trial == improved
-
-
-def test_swap_can_exchange_tasks_between_robots():
-    obj = Objective(Grid(12, 2), (0, 0), 0.5)
-    algo = ALGORITHMS['greedy_ls_extended'](obj)
-    near, far = Task(0, (0, 0), 'H'), Task(1, (10, 0), 'L')
-    tours = [[far], [near]]
-    pos = [(0, 0), (10, 0)]
-    before = obj.total_cost(pos, 7, tours)
-    assert algo.swap(pos, 7, tours)
-    assert tours == [[near], [far]]
-    assert obj.total_cost(pos, 7, tours) < before
-
-
-def test_pair_move_can_escape_a_single_task_local_optimum():
-    obj = Objective(Grid(12, 2), (0, 0), 1)
-    algo = ALGORITHMS['greedy_ls_extended'](obj)
-    tasks = [Task(i, (10, 0), 'L') for i in range(2)]
-    pos = [(0, 0), (10, 0)]
-    tours = [list(tasks), []]
-    # Moving one leaves the source robot's entire detour in place.
-    assert not algo.relocate(pos, 0, tours)
-    before = obj.total_cost(pos, 0, tours)
-    assert algo.move_pair(pos, 0, tours)
-    assert tours == [[], tasks]
-    assert obj.total_cost(pos, 0, tours) < before
-
-
 def test_algorithm_names_match_their_keys():
     for key, cls in ALGORITHMS.items():
         assert cls.name == key

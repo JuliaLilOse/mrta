@@ -190,9 +190,6 @@ Algorithms:
   what never moving a placed task costs.
 - `greedy_ls`: improve Greedy's plan with task relocations within/between routes
   and route reversals, accepting only changes that lower J.
-- `greedy_ls_extended`: additionally swap tasks and move consecutive two-task
-  blocks within/between routes (in either order). After an accepted move, repeat
-  the original local search; stop when none of the four move types lowers J.
 
 Idle policies decide where a robot with an empty tour goes (step 4). They are
 chosen separately from the algorithm, so any policy works with any algorithm:
@@ -282,8 +279,7 @@ python -m scripts.service_study --seeds 30 --service-times 0 5 20 --jobs 8
 python -m scripts.plot --results results/service_times_30 --service-time 5 --out results/service_times_30/service_5
 ```
 
-The study compares Greedy + home, local search + home, extended local search +
-home, and Reassign + the original pseudo-depot (α = 0.5). Each duration uses the
+The study compares Greedy + home, local search + home, and Reassign + the original pseudo-depot (α = 0.5). Each duration uses the
 same seeds and λ values, with 4 and 8 robots. A horizon of 10,000 prevents lengthy
 service from being cut off, and incomplete missions fail the study explicitly.
 Per-seed checkpoints support resuming an interrupted run with unchanged settings.

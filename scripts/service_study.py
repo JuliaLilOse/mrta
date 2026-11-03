@@ -1,4 +1,4 @@
-"""Compare four requested algorithm/idle configurations with L service times.
+"""Compare three algorithm/idle configurations with L service times.
 
     python -m scripts.service_study --seeds 30 --jobs 8
 
@@ -18,8 +18,7 @@ from mrta import ALGORITHMS, IDLE_POLICIES, LAMBDAS, PseudoDepot, make_instance,
 from scripts.collect import git_state, write_csv
 
 
-CONFIGURATIONS = [('greedy', 'home'), ('greedy_ls', 'home'),
-                  ('greedy_ls_extended', 'home'), ('greedy_reassign', 'pseudo_depot')]
+CONFIGURATIONS = [('greedy', 'home'), ('greedy_ls', 'home'), ('greedy_reassign', 'pseudo_depot')]
 
 
 def scenario(job):
