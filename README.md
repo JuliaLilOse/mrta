@@ -7,19 +7,55 @@ tasks, `T_H`); a sensor reading can reveal a cluster of nearby low-level tasks
 
 ## Quick start
 
-Requires Python 3.10+. Run commands from the repository root.
+Requires **Python 3.10+**. Run commands from the repository root.
 
 ```bash
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-
-pytest -q                      # run the tests
-python -m scripts.gui          # interactive viewer
-python -m scripts.collect      # run the experiments, write results/*.csv
-python -m scripts.plot         # summary table and plots from results/
-python -m scripts.depot_usage  # how often robots parked at a pseudo-depot serve nothing
+python -m pip install -r requirements.txt
+python -m scripts.gui
 ```
+
+On Windows, use `py -3 -m venv .venv` and activate with
+`.venv\Scripts\Activate.ps1` in PowerShell.
+
+The viewer prepares a mission and pauses at time zero. Press **▶** to watch the
+robots work, or **⏭** to see the final allocation. Change a setting to recalculate.
+
+| Goal | Where to start |
+| --- | --- |
+| Explore a mission | [Interactive viewer](#interactive-viewer) |
+| Collect data and create figures | [Experiments](#experiments) |
+| Use the simulator in your code | [From Python](#from-python) |
+| Understand the model | [How it works](#how-it-works) and [assumptions](#assumptions) |
+| Extend the simulator | [Adding an algorithm](#adding-an-algorithm) or [idle policy](#adding-an-idle-policy) |
+| Study service duration | [Service-time experiment](#service-time-experiment) |
+
+For a small first comparison (four runs), use a separate output folder:
+
+```bash
+python -m scripts.collect --seeds 1 --high 5 --robots 4 --algorithm greedy greedy_reassign --idle home --lam 0 0.5 --jobs 1 --out results/quickstart
+python -m scripts.plot --results results/quickstart
+python -m pytest -q
+```
+
+The full `python -m scripts.collect` command runs **10,800 missions** by default;
+start with the small example before launching a full study. Collection writes
+into the chosen folder and replaces its CSV files, so use a new `--out` folder
+for results you want to keep. A single seed checks the workflow; use more seeds
+for research comparisons.
+
+### Setup troubleshooting
+
+- **`No module named tkinter`**: the desktop viewer needs a Python installation
+  with Tk support. Check it with `python -m tkinter`; it should open a small
+  window. On Linux, install your distribution's Python Tk package (often
+  `python3-tk`). On macOS, use a Python distribution that includes Tk support.
+- **No display available**: the viewer needs a graphical desktop. Collection,
+  plotting, and the Python API can run without one.
+- **`No module named mrta`**: run the commands from the repository root, with
+  the virtual environment activated. Use `python -m scripts.gui` rather than
+  opening `scripts/gui.py` directly.
 
 ## Running
 
@@ -29,13 +65,81 @@ python -m scripts.depot_usage  # how often robots parked at a pseudo-depot serve
 python -m scripts.gui
 ```
 
-Shows the time controls and, under them, the settings (algorithm, idle policy,
-λ, robots, scenario) on top; below them, the map with each robot's path travelled so far
-(solid, kept for the whole mission) and planned tour (dashed); and on the
-right, the remaining tours, each robot's final tour over the whole mission (the
-set of tasks it served and tour length) and the mission stats. With the
-`pseudo_depot` idle policy the pseudo-depots are drawn as dashed diamonds.
-Keys: space = play/pause, ← / → = step, Home = reset.
+Settings share one compact row: Scenario, Algorithm, Idle policy, λ, Robots,
+Sensors, and Service time. Table values are centered. Objective J (with its small
+formula beneath it) and Clusters shared appear in native bordered boxes.
+Status messages use a fixed place in the playback bar so recalculating does not
+push the map down or change its size.
+
+The viewer defaults to 30 sensors, matching the service-time experiments.
+Viewer limits are 1–40 sensors and 0–40 service time units. Numeric inputs snap
+to both bounds. Invalid text or fractional inputs show a red message naming the
+setting and its allowed range. These UI limits
+do not change batch experiments. Scenario seeds in the viewer similarly snap
+to the range 0–999. On
+launch it automatically prepares a mission in the background. The initial sensor,
+depot and robot layout appears as soon as it is generated, before planning
+finishes; hidden low-level tasks remain hidden. Once ready, it stays paused at
+time zero until you press **▶**. Change algorithm, idle policy, λ, robot count,
+scenario seed, sensor count, or low-level service duration to automatically
+recalculate after a short 300 ms debounce. Numeric arrows step by 5 and apply
+immediately; typed numeric values apply only on Enter. Uncommitted text does not
+affect calculations, even when another dropdown changes. The mission is recalculated from the
+beginning with the new settings, then displayed at the previous timestamp. It
+resumes automatically only if playback was running before the change; otherwise
+it stays paused. If the new mission ends earlier, its final frame is shown without
+restarting. This is a recalculated replay, not a live intervention preserving the
+old mission's history.
+
+**▶ / ⏸** controls playback, **⏮** returns to time zero, and **⏭**
+shows the finished allocation. The timeline stays compact, with the mission time beside it. Routine ready/applying
+messages are omitted, with a brief indicator during calculation. Repeated edits
+during the delay replace the pending update while retaining the original timestamp
+and playback state; invalid numeric text is checked when Enter is pressed. One
+background calculation runs at a time, with simulation settings disabled during
+computation. The previous map stays visible until the new result is ready. Failed
+calculations preserve it.
+High-level service stays zero. The horizon is 10,000; incomplete runs are
+explicitly marked in the results panel. Closing the window cancels UI timers
+without waiting for background computation; workers never access Tk widgets.
+
+Discovery circles and routes stay enabled, and task labels stay off: the faint fill color and R label identify the
+robot that visited the parent sensor. Each circle includes the sensor and all its
+revealed low-level tasks, including clusters containing just one low-level task. Completed tasks keep the completing robot's
+color; unserved tasks are gray. Circles only appear after discovery, and hover
+shows task identity, discovery, and completion details available at the playback
+time. Overlapping circles are geometric enclosures, not reassignment of cluster
+membership. Hover details stay inside the map edges; playback retains only one
+scheduled timer. The legend
+is grouped into depot/pseudo-depot, sensor/task symbols, discovery/completion
+colors, planned/travelled routes, and robot colors. The pseudo-depot key appears
+only for pseudo-depot policies.
+
+Comparison is a collapsible **Compare** section beneath the overview, closed
+by default. Expanding it captures the current complete mission as the reference.
+Collapsing it preserves that reference; later setting changes update only the
+current results. **Use current run as reference** replaces the reference. There
+are no results tabs, and opening or closing comparison never reruns a mission.
+
+The **Mission results** panel shows the entire selected mission, independently
+of playback position. Performance includes total energy with mean/max per robot,
+and total wait with mean/max per task. Wait means completion time measured from
+mission start, including service; energy counts moves including return to depot.
+J uses the two sums. Collaboration shows shared clusters as a count and percentage,
+excluding single-task clusters from the denominator.
+
+The robot table lists tour length, total completed tasks, high-level tasks,
+low-level tasks from its own discoveries, low-level pickups from other robots'
+discoveries, and last task completion time. A robot completing no tasks has a blank
+finish value (—); its zero workload still contributes to mean energy. Finish is
+not depot arrival time. Incomplete missions have no final performance summary;
+robot rows still show completed work. The results panel scrolls with the mouse wheel, trackpad, or scrollbar. Only the selected mission is computed: the old
+service-zero comparison and its extra simulation have been removed.
+Keys: space = play/pause, ← / → = rewind/advance one time step and pause,
+Home = reset. Arrow keys also work with the timeline focused; settings fields
+keep their normal editing keys.
+
+For example: `python -m scripts.gui --service-time 20 --high 30`.
 
 Tasks are named by sensor: the high-level tasks are 1, 2, 3, … from the left of
 the coast, the low-level tasks that sensor 1 reveals are 1a, 1b, …, and the
@@ -76,10 +180,7 @@ reference, is gray; the other series follow in blue, teal, purple, pink and
 amber. The high-level task count and the mean number of low-level tasks the
 instances hide are left for the caption; `plot` prints them. To compare fewer
 series, pick them, e.g. `python -m scripts.plot --algorithm greedy` (greedy
-with each idle policy collected) or `--idle home pseudo_depot`. `loiter` is
-only a control (does it help to wait in the field at all, or only at a
-pseudo-depot?), so it is collected only when asked for:
-`python -m scripts.collect --idle home loiter pseudo_depot`.
+with each idle policy collected) or `--idle home pseudo_depot`.
 
 - `tradeoff.png`: mean wait vs fleet energy as λ varies; one panel per robot
   count, one line per series. Each λ is written on the lower left of its point
@@ -161,8 +262,8 @@ low-level tasks: about 21 with the defaults, so about 31 tasks in all.
 | Idle policy | `--idle` | `idle` | `home pseudo_depot` / `home` | Where a robot with no tasks goes (see below). |
 | Pseudo-depot α | `--alpha` | `idle=PseudoDepot(alpha=...)` | 0.5 | How far the pseudo-depots sit from the depot: 0 at the depot, 1 in the middle of their side's sensors. `pseudo_depot` only. |
 
-In the viewer (`scripts.gui`) you can change the algorithm, idle policy, λ,
-robots (1–8) and scenario (seed). The other parameters stay at their defaults.
+In the viewer (`scripts.gui`) you can also change sensor count and low-level
+service duration. Other scenario parameters keep their defaults.
 
 ## How it works
 
@@ -195,8 +296,6 @@ Idle policies decide where a robot with an empty tour goes (step 4). They are
 chosen separately from the algorithm, so any policy works with any algorithm:
 
 - `home`: head straight back to the depot.
-- `loiter`: wait where the robot finished, until every sensor has been visited
-  (after that no cluster can appear), then go home.
 - `pseudo_depot`: one pseudo-depot on each side of the depot, partway (α) between
   the depot and the middle of that side's sensors. One idle robot waits at each
   point while its side still has an unvisited sensor, so a helper is nearby when
@@ -212,18 +311,27 @@ are still pending, never which sensors hide a cluster.
 
 ```
 mrta/
-  problem.py         grid, tasks, instances (make_instance)
-  objective.py       scores tours under J
-  algorithms/        steps 1a and 3a: base.py (interface), greedy.py, greedy_reassign.py
-  idle.py            idle policies for step 4: home, loiter, pseudo_depot, pseudo_depot_used
-  sim.py             the method loop and Result
+  problem.py                     grid, tasks, instances (make_instance)
+  objective.py                   scores tours under J
+  algorithms/                    planner interface, greedy insertion, reassignment, local search
+  idle.py                        idle policies for step 4: home, pseudo_depot, pseudo_depot_used
+  sim.py                         the method loop and Result
 scripts/
-  gui.py             viewer
-  collect.py         runs the experiments, writes the CSVs
-  plot.py            summary table and plots from those CSVs
-  depot_usage.py     logs each pseudo-depot parking trip and whether the robot was called
+  gui.py                         desktop viewer and playback
+  viewer_jobs.py                 background simulation jobs (no UI dependencies)
+  collect.py                     runs the experiments, writes the CSVs
+  plot.py                        summary table and plots from those CSVs
+  depot_usage.py                 logs each pseudo-depot parking trip and whether the robot was called
+  service_study.py               checkpointed service-time experiments
+  collaboration_metrics.py       shared metrics for exports and viewer
+  collaboration_analysis.py      collaboration and workload analysis
+  discovery_map.py               discovery-map figures
+  workload_views.py              workload figures
+  research_summary.py            research summary figures
 tests/
-  test_mrta.py
+  test_mrta.py                   simulation, planners, and idle policies
+  test_viewer.py                 viewer behavior and map semantics
+  test_collaboration_metrics.py  exported metrics and analysis
 ```
 
 ## Adding an algorithm
@@ -291,3 +399,53 @@ Select a single duration when plotting, to avoid mixing different service regime
 To collect only an additional configuration, pass an exact pair, for example
 `--configurations greedy_reassign:home --out results/reassign_service_home_30_new`.
 This avoids rerunning the other configurations when adding a control.
+
+### Collaboration and completion-time analysis
+
+`python -m scripts.collaboration_analysis --results results/six_series_service_0_20`
+creates enriched copies under `collaboration_analysis/`, preserving original exports.
+It verifies the scenario-generator hash before reconstructing parent sensors.
+Both collectors now export parent cluster and discovering robot IDs, per-robot
+low-level counts split by own/other discoveries, shared-cluster rate, and P90/max
+completion times. Single-task clusters are excluded from the sharing denominator;
+no eligible clusters yields a blank rate. Incomplete runs have blank completion
+and sharing metrics. P90 uses linear interpolation across all H/L completions
+within each run, measured from mission start including service.
+The analysis rejects incomplete runs, summarizes by configuration, fleet size,
+lambda and duration, and writes paired 20-minus-0 changes by seed. Baseline plots
+show means across seeds; robot bars use fixed robot IDs (including unused robots),
+not workload ranks. Error variability and sample counts are in summary CSVs.
+Longer service directly raises completion times, so duration comparisons do not
+isolate the causal performance benefit of collaboration.
+
+
+### Interpreting the service-time research
+
+Run `python -m scripts.research_summary` after the collaboration analysis to
+produce `research_service_effects.csv` and `research_matched_comparisons.csv` in
+the same analysis folder. These summarize matched seeds separately for each λ,
+fleet size, algorithm and service setting. Service effects are 20 minus 0 in
+native units (sharing in percentage points). Performance contrasts are mean
+per-seed percentage changes; they can differ from percentages calculated from
+group means. The reference is explicit in each row. Each estimate includes a
+reproducible 5,000-resample, pointwise 95% bootstrap interval across seeds. The
+intervals are descriptive, without correction for multiple comparisons.
+
+Keep the research organized around three questions:
+
+1. Does service time increase sharing? Compare durations on matched seeds with
+   algorithm, idle policy, λ and fleet fixed. Use the maps to explain examples,
+   and per-run rates across all seeds to establish the broader pattern.
+2. How does λ moderate that effect? Keep each λ separate. A high energy weight
+   can discourage extra travel even when service creates queues.
+3. What performance accompanies that behavior? Compare mean/P90 completion,
+   energy and J within each duration and λ. For the main algorithm comparison,
+   hold idle policy at home; analyze pseudo-depots separately with the algorithm
+   fixed. More collaboration is not automatically better performance.
+
+Changing duration adds work and can change discovery timing, so performance
+changes from service 0 to 20 are effects of the complete system, not an isolated
+causal benefit of sharing. To measure the benefit of allowing collaboration,
+a future controlled experiment should compare unrestricted allocation with
+allocation restricted to the discovering robot under identical durations,
+scenarios, algorithms and λ. This restriction is not implemented here.

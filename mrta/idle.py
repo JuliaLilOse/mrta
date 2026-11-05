@@ -4,7 +4,6 @@ The idle policy is chosen separately from the algorithm, so any policy can be
 paired with any algorithm (run(..., algorithm="greedy_reassign", idle="pseudo_depot")).
 
     home           head back to the depot (the default)
-    loiter         wait where it finished while some sensor is unvisited, then go home
     pseudo_depot   wait at a pseudo-depot partway between the depot and the sensors
                    on its side of the coast, one robot per point, while that side
                    still has an unvisited sensor; other idle robots go home
@@ -43,15 +42,6 @@ class Home(IdlePolicy):
 
     def goals(self, positions, tours, pending):
         return {i: self.depot for i, tour in enumerate(tours) if not tour}
-
-
-class Loiter(IdlePolicy):
-    """Wait where the robot finished while some sensor is unvisited, then go home."""
-    name = "loiter"
-
-    def goals(self, positions, tours, pending):
-        wait = any(task.level == "H" for task in pending)
-        return {i: positions[i] if wait else self.depot for i, tour in enumerate(tours) if not tour}
 
 
 class PseudoDepot(IdlePolicy):
@@ -136,7 +126,6 @@ def pseudo_depots(instance: Instance, alpha: float) -> tuple[list[Cell], list[tu
 # Idle policies available by name in run(), scripts.collect and the GUI.
 IDLE_POLICIES: dict[str, type[IdlePolicy]] = {
     Home.name: Home,
-    Loiter.name: Loiter,
     PseudoDepot.name: PseudoDepot,
     PseudoDepotUsed.name: PseudoDepotUsed,
 }

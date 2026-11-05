@@ -1,4 +1,4 @@
-"""Run every algorithm and idle policy (by default all but loiter) for each lambda, sensor
+"""Run every algorithm with the selected idle policies for each lambda, sensor
 count and robot count over several random instances and save the raw results. Every
 combination runs on the same seeds.
 
@@ -15,7 +15,7 @@ and settings that made it.
 
     python -m scripts.collect
     python -m scripts.collect --seeds 30 --robots 4
-    python -m scripts.collect --idle home loiter pseudo_depot    # with the loiter control
+    python -m scripts.collect --idle home pseudo_depot pseudo_depot_used
 """
 import argparse
 import csv
@@ -28,6 +28,8 @@ import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime
+
+from scripts.collaboration_metrics import enrich
 
 from mrta import ALGORITHMS, IDLE_POLICIES, LAMBDAS, PseudoDepot, make_instance, run
 
@@ -43,8 +45,6 @@ def main():
     ap.add_argument("--lam", type=float, nargs="+", default=LAMBDAS, help="lambda value(s), each in [0, 1]")
     ap.add_argument("--algorithm", nargs="+", choices=list(ALGORITHMS), default=list(ALGORITHMS),
                     help="algorithm(s) to run")
-    # loiter is left out by default: it barely differs from going home, so it is only a
-    # control for pseudo_depot (does waiting in the field help, or where it waits?).
     ap.add_argument("--idle", nargs="+", choices=list(IDLE_POLICIES), default=["home", "pseudo_depot"],
                     help="idle policy(ies) to run with each algorithm")
     ap.add_argument("--alpha", type=float, nargs="+", default=[0.5],
@@ -85,13 +85,11 @@ def main():
     with ProcessPoolExecutor(args.jobs) as pool:
         results = pool.map(run_scenario, scenarios, itertools.repeat(args), itertools.repeat(idles))
         for done, scenario_runs in enumerate(results, start=1):
-            for run_row, tour_lengths, waits in scenario_runs:
+            for run_row, robot_rows, task_rows in scenario_runs:
                 run_id = len(runs)
                 runs.append(dict(run=run_id, **run_row))
-                robots += [dict(run=run_id, robot=i, tour_length=length)
-                           for i, length in enumerate(tour_lengths, start=1)]
-                tasks += [dict(run=run_id, level=level, wait=wait, start_time=start,
-                               revealed_at=reveal) for level, wait, start, reveal in waits]
+                robots += [dict(run=run_id, **robot) for robot in robot_rows]
+                tasks += [dict(run=run_id, **task) for task in task_rows]
             print(f"\r{done}/{len(scenarios)} scenarios", end="", flush=True)
     print()
 
@@ -128,9 +126,13 @@ def run_scenario(scenario, args, idles):
                    served=res.served, known=res.known, service_time=args.service_time,
                    mean_start_wait=res.mean_start_wait, mission_end=res.mission_end,
                    makespan=res.makespan, plan_seconds=res.plan_seconds)
-        out.append((row, res.tour_lengths,
-                    [(task.level, wait, res.started_at[task], res.revealed_at.get(task, 0))
-                     for task, wait in res.done_at.items()]))
+        robot_rows = [dict(robot=i, tour_length=n) for i, n in enumerate(res.tour_lengths, 1)]
+        task_rows = [dict(task=t.id, level=t.level, wait=finish,
+                          start_time=res.started_at[t], revealed_at=res.revealed_at.get(t, 0),
+                          service_duration=args.service_time if t.level == 'L' else 0,
+                          robot=res.served_by[t]+1) for t, finish in res.done_at.items()]
+        enrich(row, robot_rows, task_rows, inst)
+        out.append((row, robot_rows, task_rows))
     return out
 
 

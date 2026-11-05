@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 
 from mrta import ALGORITHMS, IDLE_POLICIES, LAMBDAS, PseudoDepot, make_instance, run
+from scripts.collaboration_metrics import enrich
 from scripts.collect import git_state, write_csv
 
 
@@ -55,7 +56,9 @@ def scenario(job):
                    mean_low_response=sum(t['response_time'] for t in low) / len(low) if low else 0,
                    makespan=result.makespan, mission_end=result.mission_end,
                    plan_seconds=result.plan_seconds)
-        rows.append(dict(row=row, lengths=result.tour_lengths, tasks=tasks))
+        robots = [dict(robot=i, tour_length=n) for i, n in enumerate(result.tour_lengths, 1)]
+        enrich(row, robots, tasks, inst)
+        rows.append(dict(row=row, robots=robots, tasks=tasks))
     temp = path.with_suffix('.tmp')
     temp.write_text(json.dumps(dict(fingerprint=fingerprint, runs=rows)))
     temp.replace(path)
@@ -88,7 +91,7 @@ def main():
     settings['configurations'] = [pair.split(':') for pair in args.configurations]
     root = Path(__file__).resolve().parents[1]
     files = ['mrta/sim.py', 'mrta/objective.py', 'mrta/idle.py', 'mrta/problem.py',
-             'scripts/service_study.py']
+             'scripts/service_study.py', 'scripts/collaboration_metrics.py']
     files += [str(p.relative_to(root)) for p in sorted((root / 'mrta/algorithms').glob('*.py'))]
     hashes = {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in files}
     fingerprint = hashlib.sha256(json.dumps([settings, hashes], sort_keys=True).encode()).hexdigest()
@@ -107,8 +110,7 @@ def main():
         for result in json.loads(Path(path).read_text())['runs']:
             run_id = len(runs)
             runs.append(dict(run=run_id, **result['row']))
-            robots.extend(dict(run=run_id, robot=i, tour_length=n)
-                          for i, n in enumerate(result['lengths'], 1))
+            robots.extend(dict(run=run_id, **robot) for robot in result['robots'])
             tasks.extend(dict(run=run_id, **task) for task in result['tasks'])
     for name, rows in [('runs', runs), ('robots', robots), ('tasks', tasks)]:
         write_csv(out / f'{name}.csv', rows)

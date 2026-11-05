@@ -347,17 +347,9 @@ def test_empty_instance_and_zero_horizon():
 
 # ---- idle policies -----------------------------------------------------------
 
-def test_loitering_robot_waits_until_every_sensor_is_visited():
-    # Depot in the middle of a corridor: robot 0 serves the near sensor at time 2,
-    # robot 1 the far one at time 5.
+def test_idle_robot_heads_home_after_finishing_its_tasks():
     near, far = Task(0, (3, 0), "H"), Task(1, (10, 0), "H")
     inst = Instance(Grid(11, 1), depot=(5, 0), high_tasks=[near, far])
-    loiter = run(inst, m=2, lam=0, idle="loiter", record=True)
-    assert loiter.idle == "loiter"
-    assert loiter.served_by == {near: 0, far: 1}
-    assert loiter.trajectories[0][2:6] == [(3, 0)] * 4      # waits at the sensor until time 5
-    assert loiter.trajectories[0][6] == (4, 0)              # then heads home
-    assert loiter.trajectories[0][-1] == (5, 0)
     home = run(inst, m=2, lam=0, record=True)
     assert home.idle == "home"
     assert home.trajectories[0][3] == (4, 0)                # heads home straight away
