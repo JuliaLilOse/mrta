@@ -10,4 +10,7 @@ class GreedyReassign(Greedy):
     name = "greedy_reassign"
 
     def update(self, positions, step, tours, pending, revealed):
-        return self.insert_all(positions, step, [[] for _ in positions], pending)
+        active = self.objective.active
+        tours = [[active[i]] if i in active else [] for i in range(len(positions))]
+        return self.insert_all(positions, step, tours,
+                               [task for task in pending if task not in self.objective.remaining])

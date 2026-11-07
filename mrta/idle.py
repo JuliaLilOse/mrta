@@ -4,10 +4,11 @@ The idle policy is chosen separately from the algorithm, so any policy can be
 paired with any algorithm (run(..., algorithm="greedy_reassign", idle="pseudo_depot")).
 
     home           head back to the depot (the default)
-    loiter         wait where it finished while some sensor is unvisited, then go home
     pseudo_depot   wait at a pseudo-depot partway between the depot and the sensors
                    on its side of the coast, one robot per point, while that side
                    still has an unvisited sensor; other idle robots go home
+    pseudo_depot_used  the same, but only robots that have had tasks may wait at a point;
+                   robots the algorithm never used stay home
 
 A policy sees only what the robots know: the sensor positions and which tasks are
 still pending, never the clusters a sensor hides. Once every sensor is visited no
@@ -43,15 +44,6 @@ class Home(IdlePolicy):
         return {i: self.depot for i, tour in enumerate(tours) if not tour}
 
 
-class Loiter(IdlePolicy):
-    """Wait where the robot finished while some sensor is unvisited, then go home."""
-    name = "loiter"
-
-    def goals(self, positions, tours, pending):
-        wait = any(task.level == "H" for task in pending)
-        return {i: positions[i] if wait else self.depot for i, tour in enumerate(tours) if not tour}
-
-
 class PseudoDepot(IdlePolicy):
     """Keep one idle robot at each pseudo-depot (see pseudo_depots) while its side of
     the coast has an unvisited sensor, so a nearby helper is ready when a cluster is
@@ -84,11 +76,33 @@ class PseudoDepot(IdlePolicy):
         free = [k for k in open_points if self.holder[k] is None]
         waiting = [i for i in idle if i not in self.holder]
         for _, k, i in sorted((self.grid.dist(positions[i], self.points[k]), k, i)
-                              for k in free for i in waiting):
+                              for k in free for i in waiting if self.may_park(i)):
             if self.holder[k] is None and i not in self.holder:
                 self.holder[k] = i
         held = {robot: self.points[k] for k, robot in enumerate(self.holder) if robot is not None}
         return {i: held.get(i, self.depot) for i in idle}
+
+    def may_park(self, robot: int) -> bool:
+        """Whether an idle robot may take a free point; any robot may."""
+        return True
+
+
+class PseudoDepotUsed(PseudoDepot):
+    """PseudoDepot where only robots that have had tasks may take a point. A robot the
+    algorithm left out of its plan stays home instead of waiting in the field, where
+    the algorithm rarely calls on it (see scripts/depot_usage.py)."""
+    name = "pseudo_depot_used"
+
+    def start(self, instance):
+        super().start(instance)
+        self.used: set[int] = set()
+
+    def goals(self, positions, tours, pending):
+        self.used |= {i for i, tour in enumerate(tours) if tour}
+        return super().goals(positions, tours, pending)
+
+    def may_park(self, robot):
+        return robot in self.used
 
 
 def pseudo_depots(instance: Instance, alpha: float) -> tuple[list[Cell], list[tuple[Task, ...]]]:
@@ -112,6 +126,6 @@ def pseudo_depots(instance: Instance, alpha: float) -> tuple[list[Cell], list[tu
 # Idle policies available by name in run(), scripts.collect and the GUI.
 IDLE_POLICIES: dict[str, type[IdlePolicy]] = {
     Home.name: Home,
-    Loiter.name: Loiter,
     PseudoDepot.name: PseudoDepot,
+    PseudoDepotUsed.name: PseudoDepotUsed,
 }

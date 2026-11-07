@@ -1,0 +1,58 @@
+{
+  "name": "Current service-time study",
+  "runs": "../results/tradeoff_step1/runs.csv",
+  "tasks": "../results/task_distribution/tasks.csv",
+  "robot_records": "../results/service_sharing_matrix/per_robot.csv",
+  "metadata": "../results/tradeoff_step1/meta.json",
+  "output": "../results",
+  "robots": 8,
+  "services": [
+    0,
+    20,
+    60
+  ],
+  "lambdas": [
+    0,
+    0.5,
+    0.8,
+    0.9,
+    0.95,
+    0.99
+  ],
+  "detailed_configurations": [
+    [
+      "greedy",
+      "home"
+    ],
+    [
+      "greedy_reassign",
+      "home"
+    ],
+    [
+      "greedy_reassign",
+      "pseudo_depot"
+    ],
+    [
+      "greedy_reassign",
+      "pseudo_depot_used"
+    ],
+    [
+      "greedy_ls",
+      "home"
+    ],
+    [
+      "greedy_ls",
+      "pseudo_depot"
+    ]
+  ],
+  "horizon": 10000,
+  "scenario": {
+    "width": 80,
+    "height": 40,
+    "n_high": 30,
+    "reveal_prob": 0.6,
+    "max_cluster_size": 6,
+    "cluster_radius": 6
+  },
+  "allow_missing_alpha": true
+}

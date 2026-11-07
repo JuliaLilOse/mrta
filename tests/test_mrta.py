@@ -5,7 +5,7 @@ import pytest
 
 from mrta import ALGORITHMS, Algorithm, Grid, Instance, Objective, Task, make_instance, run
 from mrta.algorithms import Greedy, GreedyReassign
-from mrta.idle import IDLE_POLICIES, PseudoDepot, pseudo_depots
+from mrta.idle import IDLE_POLICIES, PseudoDepot, PseudoDepotUsed, pseudo_depots
 
 
 def brute_force_cost(objective, positions, tasks):
@@ -150,6 +150,72 @@ def test_insertion_delta_matches_full_recompute():
         assert p.insertion_delta(position, step0, tour, arr, new, k) == pytest.approx(full)
 
 
+@pytest.mark.parametrize('duration', [5, 20])
+def test_service_completion_cost_and_insertion_do_not_charge_service_as_movement(duration):
+    obj = Objective(Grid(8, 8), (0, 0), 0.7, service_time=duration)
+    a, b = Task(0, (3, 0), 'L'), Task(1, (3, 4), 'H')
+    assert obj.arrivals((0, 0), 0, [a, b]) == [3 + duration, 7 + duration]
+    assert obj.tour_cost((0, 0), 0, [a, b]) == pytest.approx(0.3*(10 + 2*duration) + 0.7*14)
+    obj.remaining = {a: 2}
+    tour = [a, b, Task(2, (1, 5), 'L')]
+    arr = obj.arrivals(a.pos, 10, tour)
+    assert arr[0] == 12  # service already performed is not charged again
+    new = Task(3, (4, 2), 'L')
+    for k in range(1, len(tour) + 1):
+        full = obj.tour_cost(a.pos, 10, tour[:k] + [new] + tour[k:]) - obj.tour_cost(a.pos, 10, tour)
+        assert obj.insertion_delta(a.pos, 10, tour, arr, new, k) == pytest.approx(full)
+
+
+@pytest.mark.parametrize('algorithm', list(ALGORITHMS))
+def test_positive_service_duration_matches_hand_computed_single_robot_mission(algorithm):
+    a, b = Task(1, (1, 0), 'L'), Task(2, (3, 0), 'L')
+    high = Task(0, (1, 0), 'H', cluster=(a, b))
+    inst = Instance(Grid(8, 1), (0, 0), [high])
+    result = run(inst, m=1, lam=0.5, algorithm=algorithm, service_time=5, record=True)
+    assert result.started_at == {high: 1, a: 1, b: 8}
+    assert result.done_at == {high: 1, a: 6, b: 13}
+    assert result.energy == 6
+    assert result.total_wait == 20
+    assert result.total_start_wait == 10
+    assert result.mission_end == 16
+    assert result.trajectories[0][1:7] == [(1, 0)]*6
+
+
+@pytest.mark.parametrize('base', list(ALGORITHMS.values()))
+def test_replanning_during_service_keeps_task_and_uses_remaining_duration(base):
+    a, b = Task(2, (0, 0), 'L'), Task(3, (2, 0), 'L')
+    h0, h1 = Task(0, (0, 0), 'H', cluster=(a,)), Task(1, (2, 0), 'H', cluster=(b,))
+    seen = []
+    class Observed(base):
+        def initial(self, positions, step, tasks):
+            return [[h0], [h1]]
+        def update(self, positions, step, tours, pending, revealed):
+            if step == 0:
+                return Greedy.update(self, positions, step, tours, pending, revealed)
+            assert self.objective.active == {0: a}
+            assert self.objective.remaining == {a: 3}
+            new = super().update(positions, step, tours, pending, revealed)
+            assert new[0][0] is a
+            seen.append(step)
+            return new
+    result = run(Instance(Grid(5, 1), (0, 0), [h0, h1]), m=2,
+                 algorithm=Observed, service_time=5)
+    assert seen == [2]
+    assert result.started_at[a] == 0 and result.done_at[a] == 5
+    assert result.served_by[a] == 0
+    assert result.served == 4
+
+
+def test_service_in_progress_at_horizon_is_not_completed_early():
+    child = Task(1, (0, 0), 'L')
+    inst = Instance(Grid(2, 1), (0, 0), [Task(0, (0, 0), 'H', cluster=(child,))])
+    result = run(inst, m=1, service_time=5, horizon=3)
+    assert result.started_at[child] == 0
+    assert child not in result.done_at
+    assert result.served == 1 and result.known == 2
+    assert result.energy == 0 and result.total_wait == 3
+
+
 # ---- greedy ------------------------------------------------------------------
 
 def test_greedy_update_keeps_existing_tours_and_adds_each_task_once():
@@ -281,17 +347,9 @@ def test_empty_instance_and_zero_horizon():
 
 # ---- idle policies -----------------------------------------------------------
 
-def test_loitering_robot_waits_until_every_sensor_is_visited():
-    # Depot in the middle of a corridor: robot 0 serves the near sensor at time 2,
-    # robot 1 the far one at time 5.
+def test_idle_robot_heads_home_after_finishing_its_tasks():
     near, far = Task(0, (3, 0), "H"), Task(1, (10, 0), "H")
     inst = Instance(Grid(11, 1), depot=(5, 0), high_tasks=[near, far])
-    loiter = run(inst, m=2, lam=0, idle="loiter", record=True)
-    assert loiter.idle == "loiter"
-    assert loiter.served_by == {near: 0, far: 1}
-    assert loiter.trajectories[0][2:6] == [(3, 0)] * 4      # waits at the sensor until time 5
-    assert loiter.trajectories[0][6] == (4, 0)              # then heads home
-    assert loiter.trajectories[0][-1] == (5, 0)
     home = run(inst, m=2, lam=0, record=True)
     assert home.idle == "home"
     assert home.trajectories[0][3] == (4, 0)                # heads home straight away
@@ -334,6 +392,18 @@ def test_pseudo_depot_keeps_one_robot_per_point_while_its_side_has_unvisited_sen
     assert policy.goals(positions, [[], [], []], []) == {0: depot, 1: depot, 2: depot}
 
 
+def test_pseudo_depot_used_keeps_robots_that_never_had_tasks_at_home():
+    inst, left, right = pseudo_depot_instance()
+    policy = PseudoDepotUsed(alpha=0.5)
+    policy.start(inst)
+    points, depot = [(6, 3), (14, 4)], (10, 0)
+    positions = [(3, 7), (17, 8), (10, 0)]
+    pending = list(left + right)
+    # Only robot 0 has had tasks, so robots 1 and 2 stay home.
+    assert policy.goals(positions, [[left[0]], [], []], pending) == {1: depot, 2: depot}
+    assert policy.goals(positions, [[], [], []], pending) == {0: points[0], 1: depot, 2: depot}
+
+
 def test_unknown_idle_policy_is_rejected():
     with pytest.raises(ValueError, match="idle"):
         run(make_instance(n_high=3, seed=0), idle="no_such_policy")
@@ -350,6 +420,18 @@ class AllOnOne(Algorithm):
 
     def update(self, positions, step, tours, pending, revealed):
         return self.initial(positions, step, pending)
+
+
+@pytest.mark.parametrize("lam", [0, 0.5, 0.99])
+def test_local_search_never_plans_worse_than_greedy(lam):
+    inst = make_instance(n_high=12, seed=3)
+    objective = Objective(inst.grid, inst.depot, lam)
+    positions = [inst.depot, (5, 5), (30, 8)]
+    tasks = list(inst.high_tasks)
+    greedy = ALGORITHMS["greedy"](objective).initial(positions, 0, tasks)
+    improved = ALGORITHMS["greedy_ls"](objective).initial(positions, 0, tasks)
+    assert sorted(t.id for tour in improved for t in tour) == sorted(t.id for t in tasks)
+    assert objective.total_cost(positions, 0, improved) <= objective.total_cost(positions, 0, greedy)
 
 
 def test_algorithm_names_match_their_keys():
