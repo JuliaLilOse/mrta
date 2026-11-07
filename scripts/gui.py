@@ -28,12 +28,12 @@ from matplotlib.offsetbox import DrawingArea, TextArea, HPacker, VPacker, Anchor
 
 from mrta import ALGORITHMS, IDLE_POLICIES, LAMBDAS, PseudoDepot
 from mrta.idle import pseudo_depots
-from scripts.collaboration_metrics import result_metrics
-from scripts.viewer_jobs import Settings, run_job
+from scripts.data.collaboration_metrics import result_metrics
+from scripts.data.viewer_jobs import Settings, run_job
 
 MAX_SCENARIO = 999
 MAX_SENSORS = 40
-MAX_SERVICE_TIME = 40
+MAX_SERVICE_TIME = 60
 HORIZON = 10000
 STEPS_PER_SECOND = 10   # playback speed
 PANEL_WIDTH = 370       # pixels; width of the side panel
@@ -42,16 +42,9 @@ PANEL_WIDTH = 370       # pixels; width of the side panel
 # on white) and black (used for sensors), plus wine and olive from Paul Tol's palette.
 ROBOT_COLORS = ["#0072B2", "#E69F00", "#009E73", "#D55E00",
                 "#CC79A7", "#56B4E9", "#882255", "#999933"]
-ALGORITHM_LABELS = {
-    'greedy': 'Greedy',
-    'greedy_reassign': 'Reassign',
-    'greedy_ls': 'Local search',
-}
-IDLE_LABELS = {
-    'home': 'Return to depot',
-    'pseudo_depot': 'Pseudo-depots',
-    'pseudo_depot_used': 'Used depots',
-}
+from scripts.data.study_config import ALGORITHM_NAMES, POLICY_NAMES
+ALGORITHM_LABELS = ALGORITHM_NAMES
+IDLE_LABELS = POLICY_NAMES
 
 INK, MUTED, FAINT, GRID_LINE = "#111111", "#666666", "#bbbbbb", "#ececec"
 SERIF = ["Times New Roman", "Times", "DejaVu Serif"]
@@ -244,7 +237,7 @@ class Viewer:
         return tuple(max(measure_body(value), measure_heading(title)) + 18
                      for title, value in zip(
                          ('Measure', 'Reference', 'Current', 'Difference'),
-                         ('Shared clusters', '999,999.9', '999,999.9', '+999,999.9')))
+                         ('Total completion time', '999,999.9', '999,999.9', '+999,999.9')))
 
     def build_side_panel(self):
         panel = ttk.Frame(self.root, width=self.panel_width, height=500)
@@ -260,12 +253,12 @@ class Viewer:
         columns = ('metric', 'sum', 'mean', 'max')
         self.performance_table = ttk.Treeview(body, columns=columns, show='headings', height=2,
                                               selectmode='none', style='Results.Treeview')
-        for key, title, width in zip(columns, ['Measure', 'Total', 'Average', 'Max'], [92, 80, 70, 70]):
+        for key, title, width in zip(columns, ['Measure', 'Total', 'Average', 'Max'], [115, 80, 70, 70]):
             self.performance_table.heading(key, text=title)
             self.performance_table.column(key, width=width, minwidth=55, anchor='w' if key=='metric' else 'center')
         self.performance_table.pack(fill='x')
         self.performance_table.insert('', 'end', iid='energy', values=('Tour length', '—', '—', '—'))
-        self.performance_table.insert('', 'end', iid='wait', values=('Wait time', '—', '—', '—'))
+        self.performance_table.insert('', 'end', iid='wait', values=('Completion time', '—', '—', '—'))
         summary = ttk.Frame(body)
         summary.pack(fill='x', pady=(12, 8))
         summary.columnconfigure((0, 1), weight=1, uniform='summary')
@@ -273,7 +266,7 @@ class Viewer:
         self.objective_box.grid(row=0, column=0, sticky='nsew', padx=(0, 5))
         self.objective_value = ttk.Label(self.objective_box, text='—', font=self.bold)
         self.objective_value.pack(anchor='w', pady=(0, 5))
-        ttk.Label(self.objective_box, text='J = (1 − λ) × Σ wait\n     + λ × Σ tour length',
+        ttk.Label(self.objective_box, text='J = (1 − λ) × Σ completion time\n     + λ × Σ tour length',
                   font=(self.small[0], 9), foreground=MUTED).pack(anchor='w')
         self.clusters_box = ttk.LabelFrame(summary, text='Clusters shared', padding=8)
         self.clusters_box.grid(row=0, column=1, sticky='nsew', padx=(5, 0))
@@ -285,7 +278,7 @@ class Viewer:
         ttk.Label(body, text='Individual robots', font=self.bold).pack(anchor='w', pady=(0, 4))
         columns = ('robot', 'tour', 'tasks', 'high', 'own', 'picked', 'finish')
         self.robot_table = ttk.Treeview(body, columns=columns, show='headings', height=4, selectmode='none', style='Results.Treeview')
-        for key, title, width in zip(columns, ['Robot', 'Travel', 'Tasks', 'Sensors', 'Own', 'Pickup', 'Finish'],
+        for key, title, width in zip(columns, ['Robot', 'Tour length', 'Tasks', 'High-level', 'Own', 'Pickup', 'Finish'],
                                      [42, 48, 42, 56, 42, 52, 48]):
             self.robot_table.heading(key, text=title)
             self.robot_table.column(key, width=width, minwidth=32, anchor='center')
@@ -352,7 +345,7 @@ class Viewer:
         for label, variable, values, width, callback in [
             ('Algorithm', self.algorithm_label, list(self.algorithm_choices), 12,
              lambda event: self.algorithm.set(self.algorithm_choices[self.algorithm_label.get()])),
-            ('Idle policy', self.idle_label, list(self.idle_choices), 15,
+            ('Idle policy', self.idle_label, list(self.idle_choices), 18,
              lambda event: self.idle.set(self.idle_choices[self.idle_label.get()])),
             ('λ', self.lam, [f'{v:g}' for v in LAMBDAS], 4, None),
             ('Robots', self.robots, list(range(1, 9)), 3, None),
@@ -362,7 +355,7 @@ class Viewer:
             if callback:
                 widget.bind('<<ComboboxSelected>>', callback)
             widget.bind('<<ComboboxSelected>>', self.clear_dropdown_focus, add='+')
-        numeric('Sensors', self.n_high, self.sensors_input, 1, MAX_SENSORS)
+        numeric('High-level tasks', self.n_high, self.sensors_input, 1, MAX_SENSORS)
         numeric('Service time', self.service_time, self.service_input, 0, MAX_SERVICE_TIME)
         return bar
 
@@ -413,7 +406,7 @@ class Viewer:
             return value
         return Settings(number(self.robots, 'Fleet size', 1, 8),
                         number(self.seed, 'Scenario', 0, MAX_SCENARIO),
-                        number(self.n_high, 'Sensors', 1, MAX_SENSORS),
+                        number(self.n_high, 'High-level tasks', 1, MAX_SENSORS),
                         number(self.lam, 'λ', 0, 1, False), self.algorithm.get(), self.idle.get(),
                         number(self.service_time, 'Service time', 0, MAX_SERVICE_TIME))
 
@@ -608,7 +601,7 @@ class Viewer:
         energy = [metrics[k] if complete else None for k in ('energy', 'mean_energy', 'max_energy')]
         wait = [metrics[k] if complete else None for k in ('total_wait', 'mean_wait', 'max_completion')]
         self.performance_table.item('energy', values=('Tour length', *map(fmt, energy)))
-        self.performance_table.item('wait', values=('Wait time', *map(fmt, wait)))
+        self.performance_table.item('wait', values=('Completion time', *map(fmt, wait)))
         self.objective_value.configure(text=fmt(metrics['objective'] if complete else None))
         rate = metrics['shared_cluster_rate']
         if complete and rate is not None:
@@ -723,7 +716,7 @@ class Viewer:
         changed = []
         for field, label, names in (
             ('algorithm', 'Algorithm', ALGORITHM_LABELS), ('idle', 'Idle policy', IDLE_LABELS),
-            ('robots', 'Robots', None), ('sensors', 'Sensors', None),
+            ('robots', 'Robots', None), ('sensors', 'High-level tasks', None),
             ('seed', 'Scenario', None), ('service_time', 'Service time', None), ('lam', 'λ', None),
         ):
             before, after = getattr(config, field), getattr(current_config, field)
@@ -735,8 +728,8 @@ class Viewer:
         if not current['mission_complete']:
             return description, [], 'Comparison available when the current mission completes.'
         rows = []
-        for label, key in [('Tour sum', 'energy'), ('Tour mean', 'mean_energy'), ('Tour max', 'max_energy'),
-                           ('Wait sum', 'total_wait'), ('Wait mean', 'mean_wait'), ('Wait max', 'max_completion'),
+        for label, key in [('Total tour length', 'energy'), ('Mean tour length', 'mean_energy'), ('Max tour length', 'max_energy'),
+                           ('Total completion time', 'total_wait'), ('Mean completion time', 'mean_wait'), ('Max completion time', 'max_completion'),
                            ('Objective J', 'objective')]:
             before, after = old[key], current[key]
             difference = '0.0' if round(after-before, 1) == 0 else f'{after-before:+,.1f}'
@@ -753,7 +746,7 @@ class Viewer:
         if config.lam != current_config.lam:
             notes.append('λ changed: objectives use different weights.')
         if (config.seed, config.sensors) != (current_config.seed, current_config.sensors):
-            notes.append('Scenario or sensor count changed: these are different task sets.')
+            notes.append('Scenario or high-level task count changed: these are different task sets.')
         return description, rows, '\n'.join(notes)
 
     def hover_task(self, event):
@@ -901,7 +894,7 @@ class Viewer:
         if pseudo_depot:
             places.append(entry('pseudo-depot','pseudo'))
         groups = [column(*places),
-                  column(entry('sensor','sensor'),entry('unserved task','task',MUTED)),
+                  column(entry('high-level task','sensor'),entry('low-level task','task',MUTED)),
                   column(entry('discovered by','fill',ROBOT_COLORS[0]),
                          entry('completed by','task',ROBOT_COLORS[0])) if discovery else
                   column(entry('served task','served',FAINT),entry('robot','task',ROBOT_COLORS[0]))]
@@ -1065,8 +1058,8 @@ def main():
                     help="algorithm for steps 1a and 3a to start with")
     ap.add_argument("--idle", choices=list(IDLE_POLICIES),
                     help="idle policy (where robots with no tasks go) to start with")
-    ap.add_argument('--service-time', type=int, default=0, help='low-level service duration (0–40; larger values snap to 40)')
-    ap.add_argument('--high', type=int, default=30, help='sensor count (values snap to the range 1–40)')
+    ap.add_argument('--service-time', type=int, default=0, help='low-level service duration (0–60; larger values snap to 60)')
+    ap.add_argument('--high', type=int, default=30, help='high-level task count (values snap to the range 1–40)')
     args = ap.parse_args()
     root = tk.Tk()
     Viewer(root, args.algorithm, args.idle, args.service_time, args.high)

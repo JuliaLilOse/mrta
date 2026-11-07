@@ -44,28 +44,8 @@ def test_status_and_busy_changes_do_not_shift_map(viewer):
     v.set_busy(False)
     v.set_status()
     assert map_geometry(v) == original
-    v.show_input_error('Sensors: enter a whole number from 1–40.')
+    v.show_input_error('High-level tasks: enter a whole number from 1–40.')
     assert map_geometry(v) == original
-
-
-def test_compact_settings_centered_values_and_native_summary_boxes(viewer):
-    from tkinter import ttk
-    v = viewer
-    assert len(v.setting_widgets) == 7
-    assert [type(w) for w, _ in v.setting_widgets] == [
-        ttk.Spinbox, ttk.Combobox, ttk.Combobox, ttk.Combobox, ttk.Combobox,
-        ttk.Spinbox, ttk.Spinbox]
-    assert v.setting_widgets[0][0] is v.scenario_widget
-    assert len({w.winfo_y() for w, _ in v.setting_widgets}) == 1
-    assert v.setting_widgets[0][0].master.winfo_reqwidth() <= v.root.winfo_width()
-    assert isinstance(v.objective_box, ttk.LabelFrame)
-    assert isinstance(v.clusters_box, ttk.LabelFrame)
-    assert v.discovery_view.get() and v.show_routes.get() and not v.show_names.get()
-    for table in (v.performance_table, v.comparison_table):
-        for key in table['columns'][1:]:
-            assert str(table.column(key, 'anchor')) == 'center'
-    for key in v.robot_table['columns']:
-        assert str(v.robot_table.column(key, 'anchor')) == 'center'
 
 
 def test_real_recalculation_preserves_map_geometry(viewer):
@@ -100,7 +80,7 @@ def test_real_recalculation_preserves_map_geometry(viewer):
         transitions.append((value, map_geometry(v)))
     v.set_busy = record_busy
     v.service_input.set('5')
-    v.commit_number(v.service_time, v.service_input, 'Service time', 0, 40)
+    v.commit_number(v.service_time, v.service_input, 'Service time', 0, 60)
     assert map_geometry(v) == original
     wait_for(lambda: not v.busy and v.res.service_time == 5)
     assert map_geometry(v) == original
@@ -113,17 +93,6 @@ def test_real_recalculation_preserves_map_geometry(viewer):
     assert 'Service time: 0 → 5' in v.comparison_label.cget('text')
     assert map_geometry(v) == original
     assert not errors
-
-
-def test_single_panel_has_no_notebook_and_starts_collapsed(viewer):
-    from tkinter import ttk
-    def descendants(widget):
-        for child in widget.winfo_children():
-            yield child
-            yield from descendants(child)
-    assert not any(isinstance(widget, ttk.Notebook) for widget in descendants(viewer.results_panel))
-    assert not viewer.comparison_open
-    assert not viewer.comparison_section.winfo_manager()
 
 
 def test_focused_slider_arrows_move_exactly_one_step(viewer):

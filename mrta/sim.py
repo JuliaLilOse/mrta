@@ -28,9 +28,10 @@ from .problem import Cell, Instance, Task
 # λ values compared by scripts.collect and offered in the GUI: the weight on energy, with
 # 1 - λ on waiting. Waiting sums over every task, so it outweighs energy unless λ
 # is close to 1; one cell of travel costs λ / (1 - λ) units of waiting, here
-# 0, 0.33, 1, 1.5, 2.3, 4, 9, 19 and 99. The values are closest together between
-# 0.5 and 0.95, where robot use and waiting change most.
-LAMBDAS = [0, 0.25, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99]
+# 0, 1, 4, 9, 19 and 99. The values are closest together from 0.8 up, where waiting
+# rises fastest; 0.5 is the knee of the wait–energy curve. (Results before 2026-11-05
+# also have 0.25, 0.6 and 0.7.)
+LAMBDAS = [0, 0.5, 0.8, 0.9, 0.95, 0.99]
 
 
 @dataclass

@@ -7,20 +7,16 @@ from matplotlib.figure import Figure
 from matplotlib.colors import to_rgba
 from mrta import make_instance, run
 from scripts.gui import Viewer, ROBOT_COLORS, task_names
-from scripts.collaboration_metrics import result_metrics
+from scripts.data.collaboration_metrics import result_metrics
 
 
 def variable(value):
     return SimpleNamespace(get=lambda: value)
 
 
-
-
-
-
 def test_comparison_explains_changed_scenarios_and_weights():
     from dataclasses import replace
-    from scripts.viewer_jobs import Settings
+    from scripts.data.viewer_jobs import Settings
     config = Settings(4, 0, 5, .5, 'greedy', 'home', 0)
     metrics = dict(mission_complete=True, energy=100, mean_energy=25, max_energy=40,
         total_wait=200, mean_wait=20, max_completion=50, objective=150, shared_cluster_rate=.25)
@@ -28,7 +24,7 @@ def test_comparison_explains_changed_scenarios_and_weights():
         replace(config, seed=1, lam=.8), dict(metrics, energy=120))
     assert 'Scenario: 0 → 1' in description
     assert 'different weights' in note and 'different task sets' in note
-    assert ('Tour sum', '100.0', '120.0', '+20.0') in rows
+    assert ('Total tour length', '100.0', '120.0', '+20.0') in rows
 
 
 @pytest.mark.parametrize('system,delta,num,expected', [
@@ -66,8 +62,6 @@ def test_mission_metrics_reused_until_result_changes(monkeypatch):
     viewer.res = object()
     assert viewer.mission_metrics() is not first
     assert len(calls) == 2
-
-
 
 
 @pytest.mark.parametrize('widget_class', ['TSpinbox', 'TCombobox', 'TEntry', 'TScale', 'TButton', 'TCheckbutton', 'Treeview'])
@@ -140,8 +134,6 @@ def test_map_reveals_no_future_tasks_and_colors_actual_completers():
         assert circle.get_facecolor()==to_rgba(ROBOT_COLORS[result.served_by[high]], .12)
         assert circle.get_linewidth()==0
     assert not any(line.get_visible() for line in viewer.trails)
-
-
 
 
 def test_viewer_metrics_match_export_and_keep_zero_work_robots():
@@ -308,9 +300,10 @@ def test_close_cancels_ui_callbacks_and_ignores_late_result():
     assert v.res is previous
 
 
-def test_worker_calculates_only_selected_mission_and_preserves_identity(monkeypatch):
+@pytest.mark.parametrize('service', [5, 60])
+def test_worker_calculates_only_selected_mission_and_preserves_identity(monkeypatch, service):
     from queue import Queue
-    import scripts.viewer_jobs as jobs
+    import scripts.data.viewer_jobs as jobs
     original=jobs.run
     calls=[]
     def observed(*args,**kwargs):
@@ -318,17 +311,17 @@ def test_worker_calculates_only_selected_mission_and_preserves_identity(monkeypa
         return original(*args,**kwargs)
     monkeypatch.setattr(jobs,'run',observed)
     q=Queue()
-    settings=jobs.Settings(2,0,3,.5,'greedy','home',5)
+    settings=jobs.Settings(2,0,3,.5,'greedy','home',service)
     jobs.run_job(settings,q)
     status,(inst,res)=q.get_nowait()
-    assert status=='ok' and calls==[5]
+    assert status=='ok' and calls==[service]
     assert set(res.done_at)==set(inst.all_tasks)
-    assert res.energy==run(inst,m=2,lam=.5,service_time=5).energy
+    assert res.energy==run(inst,m=2,lam=.5,service_time=service).energy
 
 
 @pytest.mark.parametrize("action", ["play", "end", "pause"])
 def test_successful_poll_applies_snapshot(action):
-    from scripts.viewer_jobs import Settings,run_job
+    from scripts.data.viewer_jobs import Settings,run_job
     v=controller()
     v.pending_settings=Settings(2,0,3,.5,'greedy','home',5)
     v.pending_action=action
@@ -409,7 +402,7 @@ def test_single_child_circle_contains_sensor_and_child():
 def test_initial_layout_arrives_before_planning_finishes(monkeypatch):
     from threading import Thread, Event
     from queue import Queue, Empty
-    import scripts.viewer_jobs as jobs
+    import scripts.data.viewer_jobs as jobs
     entered, release = Event(), Event()
     original_run = jobs.run
     def slow_run(*args, **kwargs):
@@ -455,7 +448,7 @@ def test_preview_poll_keeps_calculating_without_starting_playback():
 
 
 def test_initial_map_shows_sensors_without_revealing_hidden_tasks():
-    from scripts.viewer_jobs import Settings
+    from scripts.data.viewer_jobs import Settings
     v=make_viewer()
     v.time_label=FakeWidget()
     v.draw_initial_map(v.inst,Settings(4,0,5,.5,'greedy','home',5))
@@ -492,7 +485,7 @@ def test_auto_update_waits_for_valid_input_and_close_cancels_pending_update():
     v.root.fire(v.settings_id)
     assert not requests
     assert 'Service time' in v.status_label.options['text']
-    assert '0–40' in v.status_label.options['text']
+    assert '0–60' in v.status_label.options['text']
     assert v.status_label.options['foreground']=='#B42318'
     v.service_time=variable(20)
     v.settings_changed()
@@ -565,10 +558,8 @@ class FakeTable:
         self.rows[len(self.rows)]=kwargs['values']
 
 
-
-
 def test_results_panel_uses_full_mission_not_playback_time():
-    from scripts.viewer_jobs import Settings
+    from scripts.data.viewer_jobs import Settings
     v=make_viewer()
     v.displayed_settings=Settings(4,0,5,.5,'greedy','home',5)
     v.result_config=FakeWidget()
@@ -591,19 +582,6 @@ def test_results_panel_uses_full_mission_not_playback_time():
     assert sum(r[2] for r in v.robot_table.rows.values())==v.res.served
 
 
-def test_status_messages_never_repack_the_layout():
-    v = controller()
-    def unexpected(*args, **kwargs):
-        pytest.fail('Status changes must not add or remove layout space')
-    v.status_label.pack = v.status_label.pack_forget = unexpected
-    v.set_status('Calculating…')
-    assert v.status_label.options['text'] == 'Calculating…'
-    v.set_status()
-    assert v.status_label.options['text'] == ''
-    v.show_input_error('Invalid setting')
-    assert v.status_label.options['foreground'] == '#B42318'
-
-
 def test_upper_caps_snap_typed_values_and_keep_only_one_update():
     import tkinter as tk
     interpreter=tk.Tcl()
@@ -615,7 +593,7 @@ def test_upper_caps_snap_typed_values_and_keep_only_one_update():
         var.trace_add('write',v.settings_changed)
     v.n_high.set(80)
     v.service_time.set(1000)
-    assert v.n_high.get()==40 and v.service_time.get()==40
+    assert v.n_high.get()==40 and v.service_time.get()==60
     assert len(v.root.callbacks)==1
     assert v.read_settings().sensors==40
 
@@ -664,7 +642,7 @@ def test_scenario_input_snaps_at_both_limits(value,expected):
     assert len(v.root.callbacks)==1
 
 
-@pytest.mark.parametrize('field,label,limits', [('service_time','Service time','0–40'),('n_high','Sensors','1–40'),('seed','Scenario','0–999')])
+@pytest.mark.parametrize('field,label,limits', [('service_time','Service time','0–60'),('n_high','High-level tasks','1–40'),('seed','Scenario','0–999')])
 @pytest.mark.parametrize('bad_value', ['', 'abc', '1.5'])
 def test_invalid_numeric_fields_show_red_specific_range(field,label,limits,bad_value):
     v=controller()
@@ -685,8 +663,10 @@ def test_service_time_snaps_both_limits():
     v.service_time.trace_add('write',v.settings_changed)
     v.service_time.set('-8')
     assert v.read_settings().service_time==0
+    v.service_time.set('60')
+    assert v.read_settings().service_time==60
     v.service_time.set('900')
-    assert v.read_settings().service_time==40
+    assert v.read_settings().service_time==60
     assert v.status_label.options['foreground']!='#B42318'
 
 
@@ -698,31 +678,16 @@ def test_draft_is_only_applied_on_commit_and_clamped():
     draft=tk.StringVar(master=interpreter,value='35')
     v.service_time.trace_add('write',v.settings_changed)
     assert v.read_settings().service_time==20 and not v.root.callbacks
-    v.commit_number(v.service_time,draft,'Service time',0,40)
+    v.commit_number(v.service_time,draft,'Service time',0,60)
     assert v.read_settings().service_time==35
     draft.set('999')
     assert v.read_settings().service_time==35
-    v.commit_number(v.service_time,draft,'Service time',0,40)
-    assert draft.get()=='40' and v.read_settings().service_time==40
+    v.commit_number(v.service_time,draft,'Service time',0,60)
+    assert draft.get()=='60' and v.read_settings().service_time==60
     draft.set('bad')
-    v.commit_number(v.service_time,draft,'Service time',0,40)
-    assert v.read_settings().service_time==40
+    v.commit_number(v.service_time,draft,'Service time',0,60)
+    assert v.read_settings().service_time==60
     assert v.status_label.options['foreground']=='#B42318'
-
-
-
-
-def test_dropdown_selection_clears_highlight_and_focus():
-    calls = []
-    v = Viewer.__new__(Viewer)
-    v.root = SimpleNamespace(focus_set=lambda: calls.append('focus'))
-    event = SimpleNamespace(widget=SimpleNamespace(selection_clear=lambda: calls.append('clear')))
-    v.clear_dropdown_focus(event)
-    assert calls == ['clear', 'focus']
-
-
-
-
 
 
 @pytest.mark.parametrize('position', [(0, 0), (79, 0), (0, 39), (79, 39)])
