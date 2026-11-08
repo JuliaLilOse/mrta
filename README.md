@@ -39,12 +39,6 @@ after an interruption. Use a separate output folder for each experiment.
 numerical summaries and an ordered README to `results/final/`. For another
 collected study, use `python -m scripts.results --study results/my_study`.
 
-The current study uses eight robots, 30 high-level tasks, 30 matched scenarios,
-service times 0/20/60 and λ = 0/0.5/0.8/0.9/0.95/0.99. Its figures cover the mean
-completion–travel trade-off, completion and travel distributions, collaboration,
-and ranked task/travel breakdowns. [Workflow and figure details](docs/experiments.md)
-explain coverage, settings, recovery and optional analyses.
-
 ## Reference
 
 - [Workflow](docs/experiments.md): commands, studies, outputs and data preservation.

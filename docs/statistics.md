@@ -2,49 +2,22 @@
 
 [Back to the README](../README.md) · [Model](model.md) · [Experiments](experiments.md)
 
-## Consistent terminology
+## Saved records
 
-Use **high-level tasks**, **low-level tasks**, **task completion time**,
-**tour length**, **task balance**, and **cross-robot pickup rate** in the current
-results. High-level tasks may represent sensor visits, but task levels are the
-standard names in figures and documentation.
-
-Saved identifiers are retained for compatibility and provenance:
-
-| Saved field or ID | Display name |
+| File | One row represents |
 | --- | --- |
-| `H`, `L` | High-level task, low-level task |
-| `energy` | Total fleet tour length (moves) |
-| `tour_length` | One robot's tour length (moves) |
-| `travel` in older derived tables | Tour length; the table states whether fleet or robot level |
-| `wait` | Task completion time, from mission start |
-| `mean_wait` | Mean task completion time |
-| `task_balance` | Task balance (Jain's index) |
-| `collaboration` in current figure data | Cross-robot pickup rate (%) |
+| `runs.csv` | A mission: settings, completion summaries, fleet travel, objective and coverage |
+| `tasks.csv` | A completed task: level, robot, completion/service times, parent and discoverer |
+| `robots.csv` | A robot, including unused robots: travel and task/pickup counts |
+| `meta.json` | Experiment settings, command and code provenance |
 
-These are display-name changes, not changes to the model or saved values.
-Archived figures retain their original terminology. Configuration names and
-colors are defined once in `scripts/data/study_config.py`.
+Saved names retain their original IDs: `energy` means fleet travel, `tour_length`
+means robot travel, `wait` means completion time from mission start, and
+`collaboration` means cross-robot pickup rate. `H` and `L` mean high- and low-level.
+Older records may contain fewer fields. Missing detailed coverage is unavailable,
+not zero.
 
-Batch collection writes three linked tables and an experiment record:
-
-| File | What one row represents | Recorded information |
-| --- | --- | --- |
-| `runs.csv` | One mission under one configuration and parameter setting | Scenario seed and generation settings; algorithm, idle policy, alpha, fleet size, lambda and service duration; completion-time summaries, total tour length, objective, mission timing, task coverage, cluster sharing and planning runtime. |
-| `tasks.csv` | One completed task | Task ID and level, completing robot, completion time (`wait`), service start time, revelation time, service duration, parent cluster and discovering robot. |
-| `robots.csv` | One robot in one mission, including unused robots | Tour length (`tour_length`), low-level task count, and counts split into own discoveries and tasks discovered by another robot. |
-| `meta.json` | One experiment | Command and settings, creation time, code revision and uncommitted changes. Study-specific metadata also records source hashes. |
-
-Prepared tables are validated inputs to plotting and optional research analysis.
-Missing detailed coverage means unavailable, not zero; the study definition and
-prepared metadata record coverage. See the [workflow](experiments.md) for sources,
-settings and outputs.
-
-The current collector includes these fields; older saved studies can have fewer
-columns. Some historical task and robot records were recovered by checked
-replays rather than recorded in their original exports.
-
-The principal recorded statistics have the following meanings:
+## Metrics
 
 | Statistic | Definition |
 | --- | --- |
@@ -58,11 +31,6 @@ The principal recorded statistics have the following meanings:
 | Shared-cluster rate (`shared_cluster_rate`) | Fraction of clusters containing at least two low-level tasks whose low-level tasks were completed by at least two robots. No eligible clusters gives an undefined rate. |
 | Planning runtime (`plan_seconds`) | Wall-clock time spent computing the initial plan and subsequent updates; separate from simulated mission time. |
 | Objective (`objective`) | `J = (1 - lambda) * summed completion times + lambda * total tour length`. The planners seek improvements in this score; global optimality is not guaranteed. |
-
-The in-memory simulation result also retains summed completion times, the
-number of replans, task discovery/completion mappings, and, when recording is
-enabled, robot trajectories and plan history. Not all of these are exported by
-the standard collector.
 
 Analysis calculates the following additional statistics from the records:
 
@@ -78,53 +46,40 @@ Analysis calculates the following additional statistics from the records:
   matching seeds, separately for each configuration and parameter setting.
 
 
-The reported study uses complete missions. For a run stopped at the horizon,
+The study uses complete missions. For horizon-stopped runs,
 unserved **known** tasks are charged completion time equal to the horizon and
 tour length includes a shortest return to the depot that may not have been executed.
 Completion percentiles and cluster-sharing rates are left undefined for
-incomplete task sets. Do not interpret horizon-stopped runs as complete missions.
+incomplete task sets.
 
-## Reading figures and comparisons
+## Reading figures
 
-Trade-off points are scenario means of fleet travel and per-mission mean task
-completion. Whiskers are ± one sample standard deviation, showing scenario
-variation. Each service panel uses its own travel and completion scales; compare
-axis values when comparing services.
+| Figure | How to read it |
+| --- | --- |
+| Trade-off | Points show mean fleet travel and mean task completion time across scenarios. Whiskers show ±1 standard deviation. Each service panel has its own axis scales. |
+| Boxplots | Lines show means; boxes show the middle 50%; whiskers extend to observations within 1.5 × IQR. Outlier dots are hidden, but all data contribute to the statistics. Completion boxes pool tasks; travel boxes use one fleet total per scenario. |
+| Balance and pickup curves | Lines show scenario means; bands show the middle 50%. Bands may be uneven around the mean and are not confidence intervals. |
+| Ranked task/travel bars | Segments average robot ranks across scenarios, including idle robots. Aligned panels use task-count ranks; separate travel plots rank by travel. Colors identify rank, not a fixed robot. Hatching marks low-level tasks completed by another robot. |
 
-Boxplot horizontal lines show means; medians are hidden. Boxes show the middle 50%,
-with 1.5-IQR whiskers. Outlier dots are hidden. Y-axes fit the full whiskers
-and means with minimal padding.
-All observations still contribute to the statistics. Completion boxes
-pool individual tasks; travel boxes contain one fleet total per scenario. Pooled
-tasks are not independent scenario replicates. Collaboration lines show scenario means; bands show middle-50%
-variation, which need not be centered on the mean. These ranges are not confidence intervals.
+Task-bar labels show mean cross-robot pickup rates. Travel-bar labels show the
+mean number of robots completing at least one task. A visible segment does not
+mean that rank was active in every scenario. Missing pickup rates are excluded,
+with valid counts reported. Pooled task observations are not independent scenarios.
 
-Ranked task/travel bars average each within-mission rank across scenarios, including
-idle robots. The aligned view uses task-count ranks in both panels; standalone
-travel bars rank by travel. Colors identify rank, not a fixed robot. Task-rank ties
-use robot ID. Hatching marks low-level tasks completed by another robot; solid
-parts contain high-level tasks and own-discovery work. Bar totals equal mean task
-counts or mean fleet travel.
+## Reading comparisons
 
-Task-bar labels average per-scenario cross-robot pickup percentages. Travel-bar
-labels average the number of robots completing at least one task; movement alone
-does not count. A visible rank segment need not mean that many robots were used
-in every scenario. Undefined pickup rates remain missing; valid counts are reported.
+Comparisons pair matching scenarios before summarizing changes.
 
-For paired service tables, work concentration is the task share of the two busiest
-task-ranked robots; travel concentration is those same robots' travel share.
-Pickup share uses **all tasks** as denominator, whereas pickup rate uses only
-low-level tasks. Service changes are target minus baseline in percentage points.
+- **Service tables:** concentration measures the two busiest task-ranked robots'
+  share of tasks or travel. Pickup share uses all tasks; pickup rate uses only
+  low-level tasks. Share/rate changes are target minus baseline, in percentage points.
+- **Research tables:** positive completion-time or mission-duration reductions
+  mean faster performance; positive travel increases mean extra movement. Mission
+  duration includes depot return. Balance changes use Jain index units.
+- **Uncertainty:** pointwise 95% bootstrap intervals describe uncertainty in the
+  mean, without adjustment for multiple comparisons. Joint faster/less-travel
+  counts exclude ties; percentage changes exclude nonpositive baselines.
 
-Optional research tables compute changes within matched scenarios before taking
-means, quartiles or bootstrap intervals. Their pointwise 95% bootstrap intervals
-estimate uncertainty in the mean and are not adjusted for multiple comparisons.
-Mission-duration reductions include depot return. Completion/mission reductions
-are positive for faster performance; travel increases are positive for extra
-movement. Balance changes are differences in Jain index units. Joint faster/less-
-travel counts use the same paired runs and exclude ties. Nonpositive percentage
-baselines are excluded; valid counts identify coverage.
-
-More balance, sharing or pickups alone does not establish better performance.
-Service duration adds work and can change discovery timing, so service comparisons
-do not isolate a causal benefit of collaboration.
+More balance or sharing alone does not establish better performance. Service
+duration also changes workload and discovery timing, so these comparisons do
+not isolate the benefit of collaboration.
