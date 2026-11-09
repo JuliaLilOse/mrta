@@ -70,9 +70,6 @@ class Viewer:
         self.small = (family, 11)
         style = ttk.Style(root)
         style.configure('.', font=self.font)
-        for name, height in (('Results.Treeview', 21), ('Compare.Treeview', 23)):
-            style.configure(name, font=self.small, rowheight=height)
-            style.configure(name + '.Heading', font=self.small)
         body_font = tkfont.Font(root=root, font=self.small)
         heading_font = tkfont.Font(root=root, font=(family, 10, 'bold'))
         self.compare_widths = self.comparison_column_widths(body_font.measure, heading_font.measure)
@@ -248,7 +245,7 @@ class Viewer:
         self.results_title = ttk.Label(body, text='Performance', font=self.bold)
         self.results_title.pack(anchor='w', pady=(0, 8))
         self.result_config = ttk.Label(body, text='Preparing mission…', wraplength=self.panel_width-70,
-                                       font=self.small, foreground=MUTED)
+                                       font=self.small)
         self.result_config.pack(anchor='w', pady=(2, 5))
         columns = ('metric', 'sum', 'mean', 'max')
         self.performance_table = ttk.Treeview(body, columns=columns, show='headings', height=2,
@@ -267,13 +264,13 @@ class Viewer:
         self.objective_value = ttk.Label(self.objective_box, text='—', font=self.bold)
         self.objective_value.pack(anchor='w', pady=(0, 5))
         ttk.Label(self.objective_box, text='J = (1 − λ) × Σ completion time\n     + λ × Σ tour length',
-                  font=(self.small[0], 9), foreground=MUTED).pack(anchor='w')
+                  font=(self.small[0], 9)).pack(anchor='w')
         self.clusters_box = ttk.LabelFrame(summary, text='Clusters shared', padding=8)
         self.clusters_box.grid(row=0, column=1, sticky='nsew', padx=(5, 0))
         self.cluster_value = ttk.Label(self.clusters_box, text='—', font=self.bold)
         self.cluster_value.pack(anchor='w', pady=(0, 5))
         ttk.Label(self.clusters_box, text='Clusters with at least\ntwo low-level tasks.',
-                  font=(self.small[0], 9), foreground=MUTED).pack(anchor='w')
+                  font=(self.small[0], 9)).pack(anchor='w')
         ttk.Separator(body).pack(fill='x', pady=9)
         ttk.Label(body, text='Individual robots', font=self.bold).pack(anchor='w', pady=(0, 4))
         columns = ('robot', 'tour', 'tasks', 'high', 'own', 'picked', 'finish')
@@ -284,8 +281,7 @@ class Viewer:
             self.robot_table.column(key, width=width, minwidth=32, anchor='center')
         self.robot_table.pack(fill='x')
         ttk.Label(body, text='Own: tasks from this robot’s discoveries.\nPickup: tasks discovered by another robot.\nFinish is the last task completion.',
-                  wraplength=self.panel_width-70, font=self.small,
-                  foreground=MUTED, justify='left').pack(anchor='w', pady=(5, 4))
+                  wraplength=self.panel_width-70, font=self.small, justify='left').pack(anchor='w', pady=(5, 4))
         ttk.Separator(body).pack(fill='x', pady=(12, 8))
         self.compare_toggle = ttk.Button(body, text='▸ Compare', command=self.toggle_compare_section)
         self.compare_toggle.pack(fill='x', pady=(0, 6))
@@ -302,7 +298,7 @@ class Viewer:
                                             font=(self.small[0], self.small[1], 'bold'))
         self.comparison_heading.pack(anchor='w', pady=(0, 6))
         self.comparison_label = ttk.Label(self.comparison_frame, font=self.small,
-                                         foreground=INK, wraplength=self.panel_width-70)
+                                         wraplength=self.panel_width-70)
         self.comparison_label.pack(anchor='w', pady=(4, 12))
         self.comparison_table = ttk.Treeview(self.comparison_frame,
             columns=('measure', 'previous', 'current', 'change'), show='headings',
@@ -312,12 +308,9 @@ class Viewer:
             self.comparison_table.heading(key, text=title)
             self.comparison_table.column(key, width=width, minwidth=width,
                                          anchor='w' if key=='measure' else 'center')
-        self.comparison_table.tag_configure('tour', background='#f4f6f8')
-        self.comparison_table.tag_configure('wait', background='#ffffff')
-        self.comparison_table.tag_configure('summary', background='#eaf0f5')
         self.comparison_table.pack(fill='x')
         self.comparison_note = ttk.Label(self.comparison_frame, font=(self.small[0], 10),
-                                        foreground=MUTED, wraplength=self.panel_width-70)
+                                        wraplength=self.panel_width-70)
         self.comparison_note.pack(anchor='w', pady=(8, 10))
 
         self.apply_results_theme()
@@ -652,31 +645,29 @@ class Viewer:
 
     def apply_results_theme(self):
         style = ttk.Style(self.root)
-        background = style.lookup('TFrame', 'background') or self.root.cget('background')
+        background = style.lookup('Treeview', 'background') or self.root.cget('background')
         rgb = self.root.winfo_rgb(background)
         dark = sum(rgb) / (3 * 65535) < .5
-        palette = ('#f0f0f0', '#b9bec6', '#26292e', '#30353c', '#353f4c') if dark else (
-            INK, MUTED, '#ffffff', '#f6f8fb', '#eaf1fc')
-        if getattr(self, 'results_palette', None) == (background, palette):
+        theme = (style.theme_use(), dark)
+        if getattr(self, 'results_theme', None) == theme:
             return
-        self.results_palette = (background, palette)
-        ink, muted, base, band, summary = palette
-        def recolor(widget):
-            if isinstance(widget, ttk.Label):
-                current = str(widget.cget('foreground'))
-                widget.configure(foreground=muted if current in (MUTED, '#b9bec6') else ink)
-            elif isinstance(widget, tk.Canvas):
-                widget.configure(background=background)
-            for child in widget.winfo_children():
-                recolor(child)
-        recolor(self.results_panel)
-        for name in ('Results.Treeview', 'Compare.Treeview'):
-            style.configure(name, background=base, fieldbackground=base, foreground=ink)
-            style.configure(name+'.Heading', foreground=ink)
+        self.results_theme = theme
+
+        # Labels and headings inherit native text colors. On Aqua their
+        # surfaces can differ from the color returned by a style lookup.
+        for name, height in (('Results.Treeview', 21), ('Compare.Treeview', 23)):
+            style.configure(name, font=self.small, rowheight=height)
+            style.configure(name + '.Heading', font=self.small)
+
+        # Tinted rows supply both colors so their text stays readable.
+        ink, base, band, summary = (
+            ('#f0f0f0', '#26292e', '#30353c', '#353f4c') if dark
+            else (INK, '#ffffff', '#f6f8fb', '#eaf1fc')
+        )
+        base_rgb = matplotlib.colors.to_rgb(base)
         for tag, color in (('tour', band), ('wait', base), ('summary', summary)):
             self.comparison_table.tag_configure(tag, background=color, foreground=ink)
         for i, color in enumerate(ROBOT_COLORS, 1):
-            base_rgb = matplotlib.colors.to_rgb(base)
             robot_rgb = matplotlib.colors.to_rgb(color)
             tint = matplotlib.colors.to_hex(tuple(.88*b + .12*c for b,c in zip(base_rgb, robot_rgb)))
             self.robot_table.tag_configure(f'R{i}', background=tint, foreground=ink)
