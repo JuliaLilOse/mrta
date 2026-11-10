@@ -51,7 +51,7 @@ def test_native_exports_infer_settings_and_preserve_sources(native):
     assert len(runs)==16 and len(robots)==32 and len(tasks)>0
     assert meta['settings']['services']==[0,3] and meta['settings']['lambdas']==[0,.7]
     assert meta['settings']['robots']==2 and len(meta['settings']['configurations'])==2
-    assert runs.detailed_records.all() and runs.task_balance.between(.5,1).all()
+    assert runs.detailed_records.all()
     assert all((native/name).read_bytes()==contents for name,contents in before.items())
     loaded=load(study.prepared)
     assert len(loaded[0])==16
@@ -102,7 +102,7 @@ def test_no_low_level_tasks_have_undefined_rates_and_dynamic_single_panel(tmp_pa
                    configs=(('greedy','home',None),))
     study=study_definition(folder)
     runs,_,_=prepare(study=study)
-    assert runs.cross_robot_pickup_rate.isna().all() and runs.task_balance.eq(1).all()
+    assert runs.cross_robot_pickup_rate.isna().all()
     plot(study.prepared,study.final)
     assert all((study.final/(name+ext)).exists() for name in FIGURES for ext in ['.png','.svg'])
     summary=pd.read_csv(study.final/'collaboration_values.csv')

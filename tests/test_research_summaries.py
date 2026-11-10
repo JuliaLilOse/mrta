@@ -48,16 +48,14 @@ def test_task_derived_cluster_sharing_and_missing_coverage():
     assert missing.n==0 and missing.scenarios==1
 
 
-def test_tradeoff_joint_counts_mission_duration_balance_and_quartiles():
+def test_tradeoff_joint_counts_mission_duration_and_quartiles():
     from scripts.analysis.research_summary import tradeoff_comparisons
     rows=[]
     # Faster/less travel, faster/more travel, tie, slower/less travel.
     for seed,(completion,travel) in enumerate([(8,8),(8,12),(10,10),(12,8)]):
         key=dict(seed=seed,robots=2,service_time=20,lam=.5,idle='home')
-        rows.append(dict(key,algorithm='greedy',mean_wait=10,energy=10,mission_end=20,
-                         task_balance=.5,tour_length_balance=.6))
-        rows.append(dict(key,algorithm='greedy_ls',mean_wait=completion,energy=travel,mission_end=16,
-                         task_balance=.7 if seed else np.nan,tour_length_balance=.7))
+        rows.append(dict(key,algorithm='greedy',mean_wait=10,energy=10,mission_end=20))
+        rows.append(dict(key,algorithm='greedy_ls',mean_wait=completion,energy=travel,mission_end=16))
     pairs,summary=tradeoff_comparisons(pd.DataFrame(rows))
     row=summary.iloc[0]
     assert row.joint_valid_scenarios==4 and row.faster_scenarios==2 and row.less_travel_scenarios==2
@@ -65,8 +63,6 @@ def test_tradeoff_joint_counts_mission_duration_balance_and_quartiles():
     np.testing.assert_allclose(pairs.mission_reduction_pct,20)
     assert row.completion_reduction_pct_median==pytest.approx(10)
     assert row.completion_reduction_pct_q1==pytest.approx(-5)
-    assert row.task_balance_change_n==3 and row.task_balance_change_median==pytest.approx(.2)
-    assert row.tour_length_balance_change_median==pytest.approx(.1)
     changed=pd.DataFrame(rows);changed.loc[(changed.algorithm=='greedy')&(changed.seed==0),'mission_end']=0
     _,summary=tradeoff_comparisons(changed)
     assert summary.iloc[0].mission_reduction_pct_n==3
@@ -79,7 +75,7 @@ def test_tradeoff_contrasts_include_combined_configuration_and_policy_effects():
     rows=[]
     for algo,idle in [('greedy','home'),('greedy_ls','home'),('greedy_ls','pseudo_depot')]:
         rows.append(dict(seed=0,robots=2,service_time=0,lam=.5,algorithm=algo,idle=idle,
-                         mean_wait=10,energy=10,mission_end=20,task_balance=1,tour_length_balance=1))
+                         mean_wait=10,energy=10,mission_end=20))
     pairs,summary=tradeoff_comparisons(pd.DataFrame(rows))
     assert len(summary)==3
     depot=summary[(summary.algorithm=='greedy_ls')&(summary.idle=='pseudo_depot')]

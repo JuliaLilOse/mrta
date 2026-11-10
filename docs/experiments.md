@@ -30,10 +30,10 @@ service times 0/20/60 and λ = 0/0.5/0.8/0.9/0.95/0.99.
 | --- | --- |
 | Completion–travel trade-off | Mean task completion time versus fleet travel |
 | Completion and travel boxplots | Variation in task completion times and fleet travel |
-| Task balance and pickup rate | How work is divided and how often another robot completes discovered tasks |
+| Cross-robot pickup rate | How often another robot completes discovered tasks |
 | Aligned task/travel views | Robot workload and travel side by side for each service time |
 
-Separate ranked task and travel graphs are supplementary. There are ten figure
+Separate ranked task and travel graphs are supplementary. There are nine figure
 pairs in total. See [Statistics](statistics.md) for help reading them.
 
 Keep the saved data backed up separately: `results/` is ignored by Git.
@@ -72,6 +72,8 @@ must match, though `--jobs` may change.
 ### Select settings
 
 `python -m scripts.collect --help` lists all collection options.
+Collection defaults to 21 λ values (0 to 0.95 in steps of 0.05, plus 0.99).
+Use `--lam` to select a different sweep.
 Use `--configurations algorithm:idle ...` to select exact algorithm/policy pairs.
 
 For results, `--robots`, `--services`, `--lambdas` and `--alpha` select saved data.
@@ -85,6 +87,9 @@ For custom sources or selections, copy `studies/current.json` and pass it with
 
 `studies/current.json` defines the current settings: an 80×40 grid, reveal
 probability 0.6, maximum cluster size/radius 6, α = 0.5 and horizon 10,000.
+
+The default rebuild reads the 21-value trade-off sweep from `results/tradeoff_21/`.
+Detailed figures still use the original six-value study selection.
 
 The trade-off covers all nine configurations. Detailed figures cover six:
 Greedy + home; Reassign + home, pseudo-depot and used-only; Local search + home
@@ -117,7 +122,7 @@ python -m scripts.analysis.research_summary
 ```
 
 Reads already prepared data and writes tables to `final/research/`. Add `--study`
-for another experiment. It compares completion, mission duration, travel, balance
+for another experiment. It compares completion, mission duration, travel
 and sharing, with paired changes and 95% bootstrap intervals.
 
 Service comparisons use the lowest duration as baseline. Configuration comparisons

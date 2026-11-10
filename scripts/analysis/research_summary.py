@@ -106,15 +106,14 @@ def build_summaries(data):
                 research_matched_comparisons=pd.DataFrame(comparisons,columns=comparison_columns))
 
 
-TRADEOFF_MEASURES = ['mean_wait','energy','mission_end','task_balance','tour_length_balance']
-TRADEOFF_CHANGES = ['completion_reduction_pct','travel_increase_pct','mission_reduction_pct',
-                    'task_balance_change','tour_length_balance_change']
+TRADEOFF_MEASURES = ['mean_wait','energy','mission_end']
+TRADEOFF_CHANGES = ['completion_reduction_pct','travel_increase_pct','mission_reduction_pct']
 TRADEOFF_GROUP = ['comparison','algorithm','idle','baseline_algorithm','baseline_idle',
                   'robots','service_time','lam']
 
 
 def tradeoff_comparisons(data):
-    """Joint outcomes and paired changes; keep missing detailed coverage explicit."""
+    """Joint outcomes and paired changes; keep missing outcomes explicit."""
     data=data.copy()
     for metric in TRADEOFF_MEASURES:
         if metric not in data:
@@ -140,8 +139,6 @@ def tradeoff_comparisons(data):
                                        ('mission_end','mission_reduction_pct',-1)]:
                 denominator=baseline[metric].where(baseline[metric].gt(0))
                 change[output]=sign*100*(target[metric]/denominator-1)
-            for metric in ['task_balance','tour_length_balance']:
-                change[metric+'_change']=target[metric]-baseline[metric]
             for metric in TRADEOFF_MEASURES:
                 change['target_'+metric]=target[metric]
                 change['baseline_'+metric]=baseline[metric]
@@ -191,7 +188,7 @@ def research_summary(prepared, output):
         shared_cluster_rate='fraction of clusters with >=2 low-level tasks completed by >=2 robots; no eligible clusters is missing',
         service_changes='target minus lowest service duration; whole-system regime effects, not isolated benefits of collaboration',
         configuration_changes='per-seed percent change; cluster sharing uses percentage points; nonpositive percentage baselines excluded',
-        tradeoff_changes='completion/mission reduction positive means faster; travel increase positive means more travel. Balance changes are target minus baseline in Jain index units. Quartiles describe scenario variation, not confidence intervals.',
+        tradeoff_changes='completion/mission reduction positive means faster; travel increase positive means more travel. Quartiles describe scenario variation, not confidence intervals.',
         mission_duration='mission_end: time through final depot return',
         joint_counts='strict faster/less-travel counts exclude ties; joint_valid_scenarios is the complete paired denominator',
         contrasts='vs_greedy_home combines algorithm/policy effects; vs_same_algorithm_home isolates policy with algorithm fixed'),indent=2)+'\n')

@@ -34,11 +34,6 @@ not zero.
 
 Analysis calculates the following additional statistics from the records:
 
-- **Task balance:** Jain's index on every robot's completed high- plus low-level
-  task count, including zero-work robots.
-- **Tour-length balance:** Jain's index on every robot's tour length, including robots with no movement. For either measure, `F = (sum x)^2 / (m * sum x^2)`: 1 is an equal
-  split and `1/m` means one robot accounts for everything. All-zero allocations
-  are undefined. Indices are calculated per mission before summarizing scenarios.
 - **Cross-robot pickup rate:** completed low-level tasks served by a robot other
   than their discoverer, divided by all completed low-level tasks. This differs
   from the shared-cluster rate above.
@@ -58,7 +53,7 @@ incomplete task sets.
 | --- | --- |
 | Trade-off | Points show mean fleet travel and mean task completion time across scenarios. Whiskers show ±1 standard deviation. Each service panel has its own axis scales. |
 | Boxplots | Lines show means; boxes show the middle 50%; whiskers extend to observations within 1.5 × IQR. Outlier dots are hidden, but all data contribute to the statistics. Completion boxes pool tasks; travel boxes use one fleet total per scenario. |
-| Balance and pickup curves | Lines show scenario means; bands show the middle 50%. Bands may be uneven around the mean and are not confidence intervals. |
+| Pickup rate curves | Lines show scenario means; bands show the middle 50%. Bands may be uneven around the mean and are not confidence intervals. |
 | Ranked task/travel bars | Segments average robot ranks across scenarios, including idle robots. Aligned panels use task-count ranks; separate travel plots rank by travel. Colors identify rank, not a fixed robot. Hatching marks low-level tasks completed by another robot. |
 
 Task-bar labels show mean cross-robot pickup rates. Travel-bar labels show the
@@ -75,11 +70,11 @@ Comparisons pair matching scenarios before summarizing changes.
   low-level tasks. Share/rate changes are target minus baseline, in percentage points.
 - **Research tables:** positive completion-time or mission-duration reductions
   mean faster performance; positive travel increases mean extra movement. Mission
-  duration includes depot return. Balance changes use Jain index units.
+  duration includes depot return.
 - **Uncertainty:** pointwise 95% bootstrap intervals describe uncertainty in the
   mean, without adjustment for multiple comparisons. Joint faster/less-travel
   counts exclude ties; percentage changes exclude nonpositive baselines.
 
-More balance or sharing alone does not establish better performance. Service
+More sharing alone does not establish better performance. Service
 duration also changes workload and discovery timing, so these comparisons do
 not isolate the benefit of collaboration.

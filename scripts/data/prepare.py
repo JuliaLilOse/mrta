@@ -173,14 +173,6 @@ def normalize_records(task_source, robot_source, raw_runs, runs, study):
     return tasks,robots
 
 
-def jains_fairness(values):
-    values = np.asarray(values, dtype=float)
-    if not values.size or not np.isfinite(values).all() or (values < 0).any():
-        raise ValueError('Fairness requires finite, nonnegative allocations')
-    if not values.sum():
-        raise ValueError('Fairness is undefined for an all-zero allocation')
-    return values.sum() ** 2 / (values.size * np.square(values).sum())
-
 def validate_records(runs, tasks, robots, detailed_pairs=None):
     """Reject missing records and wrong robot identities, even if fleet totals match."""
     robot_counts = runs.robots.unique()
@@ -313,14 +305,12 @@ def prepare(recover=False,jobs=4,study=None):
     tasks=tasks.sort_values(KEYS+['task']).reset_index(drop=True)
     robots=robots.sort_values(KEYS+['robot']).reset_index(drop=True)
     robots['task_count']=robots.solid+robots.pickups
-    balance=robots.groupby(KEYS).agg(task_balance=('task_count',jains_fairness),
-        tour_length_balance=('travel',lambda x:jains_fairness(x) if x.sum() else np.nan),
-        cross_robot_pickups=('pickups','sum'))
+    pickups=robots.groupby(KEYS).agg(cross_robot_pickups=('pickups','sum'))
     chosen=select(runs,study.detailed_configurations).set_index(KEYS)
     low_count=(chosen.known-chosen.n_high).replace(0,np.nan)
-    balance['cross_robot_pickup_rate']=100*balance.cross_robot_pickups/low_count
-    balance['detailed_records']=True
-    runs=runs.merge(balance,left_on=KEYS,right_index=True,how='left',validate='one_to_one')
+    pickups['cross_robot_pickup_rate']=100*pickups.cross_robot_pickups/low_count
+    pickups['detailed_records']=True
+    runs=runs.merge(pickups,left_on=KEYS,right_index=True,how='left',validate='one_to_one')
     runs['detailed_records']=runs.detailed_records.eq(True)
     study.prepared.mkdir(parents=True,exist_ok=True)
     for name,frame in [('runs',runs),('tasks',tasks),('robots',robots)]:

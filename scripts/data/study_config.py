@@ -35,7 +35,6 @@ SERIES = [next(s for s in ALL_SERIES if s[:2] == pair) for pair in SELECTED_PAIR
 
 MEAN_COMPLETION = 'Mean task completion time'
 TOTAL_TRAVEL = 'Total fleet tour length (moves)'
-TASK_BALANCE = 'Task balance (Jain’s index)'
 PICKUP_RATE = 'Cross-robot pickup rate (%)'
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -67,6 +66,7 @@ class Study:
     scenario: dict = field(default_factory=dict)
     allow_missing_alpha: bool = False
     name: str = 'Study'
+    tradeoff_source: Path | None = None
 
     @property
     def prepared(self):
@@ -99,6 +99,8 @@ def study_definition(study=None, out=None, robots=None, services=None, lambdas=N
     values = dict(spec)
     for key, default in defaults.items():
         values[key] = (base / values.get(key, default)).resolve()
+    if values.get('tradeoff_source') is not None:
+        values['tradeoff_source'] = (base / values['tradeoff_source']).resolve()
     values.setdefault('name', path.stem if path.is_file() else path.name)
     result = Study(**values)
     if out is not None:
@@ -127,6 +129,8 @@ def study_definition(study=None, out=None, robots=None, services=None, lambdas=N
                 raise ValueError('lambda values must be between 0 and 1')
             if key != 'lambdas' and not all(isinstance(v, int) and v >= 0 for v in values):
                 raise ValueError(f'{key} must contain nonnegative integers')
+    if lambdas is not None or alpha is not None:
+        result.tradeoff_source = None
     sources = {result.runs, result.tasks, result.robot_records, result.metadata}
     outputs = {result.prepared / n for n in ['runs.csv','tasks.csv','robots.csv','meta.json']}
     outputs |= {result.final / n for n in ['tradeoff_values.csv','boxplot_values.csv',

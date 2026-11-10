@@ -1,10 +1,9 @@
-"""Recorded metrics, fleet fairness, data validation and verified recovery."""
-import numpy as np
+"""Recorded metrics, data validation and verified recovery."""
 import pandas as pd
 import pytest
 from mrta.problem import Grid, Instance, Task
 from scripts.data.collaboration_metrics import enrich
-from scripts.data.prepare import validate_records, jains_fairness
+from scripts.data.prepare import validate_records
 
 
 def test_sharing_percentile_and_unused_robot():
@@ -116,24 +115,3 @@ def test_recovery_validates_serialized_records_and_resumes_without_replaying(tmp
     assert len(json.loads(path.read_text())['runs']) == 1
     with pytest.raises(ValueError, match='source changed'):
         module.recover_seed((0, [accepted], 'source-v2'))
-
-
-@pytest.mark.parametrize('allocation, expected', [
-    ([3] * 8, 1),
-    ([8, 0, 0, 0, 0, 0, 0, 0], 1 / 8),
-    ([4, 4, 0, 0, 0, 0, 0, 0], 1 / 4),
-    ([1, 2, 3, 4, 0, 0, 0, 0], 5 / 12),
-])
-def test_known_fleet_allocations(allocation, expected):
-    assert jains_fairness(allocation) == pytest.approx(expected)
-
-
-def test_robot_identity_and_distance_units_do_not_change_fairness():
-    allocation = np.array([1, 2, 3, 4, 0, 0, 0, 0])
-    assert jains_fairness(allocation[::-1] * 100) == pytest.approx(jains_fairness(allocation))
-
-
-@pytest.mark.parametrize('allocation', [[0] * 8, [], [1, -1], [1, np.nan], [1, np.inf]])
-def test_undefined_or_invalid_allocations_are_rejected(allocation):
-    with pytest.raises(ValueError):
-        jains_fairness(allocation)

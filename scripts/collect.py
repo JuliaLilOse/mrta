@@ -35,7 +35,11 @@ from datetime import datetime
 
 from scripts.data.collaboration_metrics import enrich
 
-from mrta import ALGORITHMS, IDLE_POLICIES, LAMBDAS, PseudoDepot, make_instance, run
+from mrta import ALGORITHMS, IDLE_POLICIES, PseudoDepot, make_instance, run
+
+
+# Preserve the existing sample points and fill in the gaps at 0.05 intervals.
+TRADEOFF_LAMBDAS = [i / 20 for i in range(20)] + [0.99]
 
 
 def main():
@@ -46,7 +50,7 @@ def main():
     ap.add_argument("--high", type=int, nargs="+", default=[30],
                     help="number(s) of sensors (high-level tasks)")
     ap.add_argument("--robots", type=int, nargs="+", default=[4, 8], help="number(s) of robots m")
-    ap.add_argument("--lam", type=float, nargs="+", default=LAMBDAS, help="lambda value(s), each in [0, 1]")
+    ap.add_argument("--lam", type=float, nargs="+", default=TRADEOFF_LAMBDAS, help="lambda value(s), each in [0, 1]")
     ap.add_argument("--algorithm", nargs="+", choices=list(ALGORITHMS), default=list(ALGORITHMS),
                     help="algorithm(s) to run")
     ap.add_argument("--idle", nargs="+", choices=list(IDLE_POLICIES), default=["home", "pseudo_depot"],
