@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from .algorithms import ALGORITHMS, Algorithm
 from .idle import IDLE_POLICIES, IdlePolicy
 from .objective import Objective, Tours
+from .prediction import Prediction
 from .problem import Cell, Instance, Task
 
 # λ values compared by scripts.collect and offered in the GUI: the weight on energy, with
@@ -63,6 +64,8 @@ class Result:
     trajectories: list[list[Cell]] = field(repr=False, default_factory=list)
     plans: list[tuple[int, Tours]] = field(repr=False, default_factory=list)
 
+    predictive: bool = False
+
     @property
     def mean_wait(self) -> float:
         return self.total_wait / self.known if self.known else 0.0
@@ -80,8 +83,8 @@ class Result:
 
 def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
         algorithm: str | type[Algorithm] = "greedy", idle: str | IdlePolicy = "home",
-        record: bool = False, service_time: int = 0) -> Result:
-    """Simulate one mission. The instance is not modified, so it can be reused."""
+        record: bool = False, service_time: int = 0, *, predictive: bool = False) -> Result:
+    """Simulate one mission, optionally scoring tours with expected hidden work."""
     algo_cls = _resolve_algorithm(algorithm)
     policy = _resolve_idle(idle)
     _validate(instance, m, lam, horizon)
@@ -104,6 +107,8 @@ def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
     plans: list[tuple[int, Tours]] = []
 
     clock = time.perf_counter()
+    if predictive:
+        objective.prediction = Prediction(grid, depot, instance.cluster_prior, instance.high_tasks, service_time)
     tours = algo.initial(list(pos), 0, list(pending))                     # 1a
     plan_seconds = time.perf_counter() - clock
     _check_tours(algo, tours, pending, m)
@@ -116,9 +121,11 @@ def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
         # it, so check arrivals again after every update until nothing changes.
         while revealed := _serve_arrivals(tours, pos, step, pending, done_at,    # 3
                                           served_by, discovered_by, revealed_at,
-                                          started_at, active, service_time):
+                                          started_at, active, service_time,
+                                          algo.immediate_clusters):
             pending += revealed                                           # 3a
             known += revealed
+            objective.reveal_robots = {task: discovered_by[task] for task in revealed}
             objective.active = {i: task for i, (task, _) in active.items()}
             objective.remaining = {task: finish - step for task, finish in active.values()}
             clock = time.perf_counter()
@@ -152,7 +159,7 @@ def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
     total_wait = sum(done_at.get(task, horizon) for task in known)
 
     return Result(
-        algorithm=algo.name, idle=policy.name, lam=lam,
+        algorithm=algo.name, idle=policy.name, lam=lam, predictive=predictive,
         objective=(1 - lam) * total_wait + lam * energy,
         total_wait=total_wait, energy=energy, tour_lengths=tour_lengths,
         service_time=service_time, started_at=started_at,
@@ -169,7 +176,7 @@ def _serve_arrivals(tours, pos: list[Cell], step: int, pending: list[Task],
                     done_at: dict[Task, int], served_by: dict[Task, int],
                     discovered_by: dict[Task, int], revealed_at: dict[Task, int],
                     started_at: dict[Task, int], active: dict[int, tuple[Task, int]],
-                    service_time: int) -> list[Task]:
+                    service_time: int, immediate_clusters: bool) -> list[Task]:
     """Start/finish non-preemptive service at tour heads; return revealed L tasks."""
     revealed: list[Task] = []
     for robot, (tour, cell) in enumerate(zip(tours, pos)):
@@ -190,6 +197,8 @@ def _serve_arrivals(tours, pos: list[Cell], step: int, pending: list[Task],
             revealed += task.cluster
             discovered_by.update(dict.fromkeys(task.cluster, robot))
             revealed_at.update(dict.fromkeys(task.cluster, step))
+            if immediate_clusters and task.cluster:
+                break
     return revealed
 
 

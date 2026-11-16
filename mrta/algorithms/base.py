@@ -19,6 +19,7 @@ from ..problem import Cell, Task
 class Algorithm(ABC):
     """Parent class of all algorithms. A subclass must implement both steps and
     set `name`; `self.objective` scores tours (tour_cost, total_cost, insertion_delta)."""
+    immediate_clusters = False
     name = "unnamed"     # reported in Result.algorithm
 
     def __init__(self, objective: Objective):

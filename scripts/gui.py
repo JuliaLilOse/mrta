@@ -61,7 +61,7 @@ CONTROLS = EDITORS | {'Scale', 'TScale', 'Button', 'TButton', 'Checkbutton', 'TC
 
 class Viewer:
     def __init__(self, root: tk.Tk, algorithm: str | None = None, idle: str | None = None,
-                 service_time: int = 0, n_high: int = 30):
+                 service_time: int = 0, n_high: int = 30, predictive: bool = False):
         self.root = root
         root.title("MRTA simulator")
         family = next((f for f in SERIF if f in tkfont.families()), "TkDefaultFont")
@@ -86,6 +86,7 @@ class Viewer:
         self.closed = False
         self.dirty = True
         self.setting_widgets = []
+        self.predictive = tk.BooleanVar(value=predictive)
         self.algorithm = tk.StringVar(value=algorithm or next(iter(ALGORITHMS)))
         self.idle = tk.StringVar(value=idle or next(iter(IDLE_POLICIES)))
         self.algorithm_choices = {ALGORITHM_LABELS.get(code, code): code for code in ALGORITHMS}
@@ -124,7 +125,7 @@ class Viewer:
         root.bind("<Home>", lambda event: self.playback_shortcut(event, self.reset))
         root.bind('<ButtonRelease-1>', self.clear_button_focus, add='+')
         root.protocol('WM_DELETE_WINDOW', self.close)
-        for var in (self.algorithm, self.idle, self.lam, self.robots, self.seed, self.service_time, self.n_high):
+        for var in (self.predictive, self.algorithm, self.idle, self.lam, self.robots, self.seed, self.service_time, self.n_high):
             var.trace_add('write', self.settings_changed)
         self.time_label.configure(text='Time: 0')
         self.update_playback_controls()
@@ -350,6 +351,10 @@ class Viewer:
             widget.bind('<<ComboboxSelected>>', self.clear_dropdown_focus, add='+')
         numeric('High-level tasks', self.n_high, self.sensors_input, 1, MAX_SENSORS)
         numeric('Service time', self.service_time, self.service_input, 0, MAX_SERVICE_TIME)
+        toggle = ttk.Checkbutton(bar, text="Predictive planning",
+                                 variable=self.predictive)
+        toggle.pack(anchor="w")
+        self.setting_widgets.append((toggle, "normal"))
         return bar
 
     # --- simulation ---------------------------------------------------------
@@ -401,7 +406,8 @@ class Viewer:
                         number(self.seed, 'Scenario', 0, MAX_SCENARIO),
                         number(self.n_high, 'High-level tasks', 1, MAX_SENSORS),
                         number(self.lam, 'λ', 0, 1, False), self.algorithm.get(), self.idle.get(),
-                        number(self.service_time, 'Service time', 0, MAX_SERVICE_TIME))
+                        number(self.service_time, 'Service time', 0, MAX_SERVICE_TIME),
+                        self.predictive.get())
 
     def set_status(self, text='', error=False):
         self.status_label.configure(text=text, foreground='#B42318' if error else MUTED)
@@ -707,6 +713,7 @@ class Viewer:
         changed = []
         for field, label, names in (
             ('algorithm', 'Algorithm', ALGORITHM_LABELS), ('idle', 'Idle policy', IDLE_LABELS),
+            ('predictive', 'Predictive planning', {True: 'On', False: 'Off'}),
             ('robots', 'Robots', None), ('sensors', 'High-level tasks', None),
             ('seed', 'Scenario', None), ('service_time', 'Service time', None), ('lam', 'λ', None),
         ):
@@ -916,9 +923,8 @@ class Viewer:
         self.step = step = max(0, min(step, self.t_end))
         res = self.res
         served = {task for task, at in res.done_at.items() if at <= step}
-        # T_H is known from the start; a T_L task once its sensor has been served.
         known = list(self.inst.high_tasks)
-        known += [low for high in known if high in served for low in high.cluster]
+        known += [low for high in self.inst.high_tasks if high in served for low in high.cluster]
         made, index, tours = self.plan_at(step)
         remaining = [[task for task in tour if task not in served] for tour in tours]
         self.draw_map(step, known, served, remaining)
@@ -1051,9 +1057,10 @@ def main():
                     help="idle policy (where robots with no tasks go) to start with")
     ap.add_argument('--service-time', type=int, default=0, help='low-level service duration (0–60; larger values snap to 60)')
     ap.add_argument('--high', type=int, default=30, help='high-level task count (values snap to the range 1–40)')
+    ap.add_argument("--predictive", action="store_true", help="estimate hidden work during planning")
     args = ap.parse_args()
     root = tk.Tk()
-    Viewer(root, args.algorithm, args.idle, args.service_time, args.high)
+    Viewer(root, args.algorithm, args.idle, args.service_time, args.high, args.predictive)
     root.mainloop()
 
 

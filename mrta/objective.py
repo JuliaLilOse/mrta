@@ -20,6 +20,7 @@ which tasks it contains.
 """
 from __future__ import annotations
 
+from .prediction import Prediction
 from .problem import Cell, Grid, Task
 
 Tours = list[list[Task]]
@@ -28,13 +29,16 @@ Tours = list[list[Task]]
 class Objective:
     """Scores tours on a given grid, depot and lambda."""
 
-    def __init__(self, grid: Grid, depot: Cell, lam: float, service_time: int = 0):
+    def __init__(self, grid: Grid, depot: Cell, lam: float, service_time: int = 0, *,
+                 prediction: Prediction | None = None):
         self.grid = grid
         self.depot = depot
         self.lam = lam
         if not isinstance(service_time, int) or service_time < 0:
             raise ValueError('service_time must be a nonnegative integer')
         self.service_time = service_time
+        self.prediction = prediction
+        self.reveal_robots: dict[Task, int] = {}
         self.active: dict[int, Task] = {}
         self.remaining: dict[Task, int] = {}
 
@@ -59,6 +63,8 @@ class Objective:
 
     def tour_cost(self, position: Cell, step0: int, tour: list[Task]) -> float:
         """One robot's part of J: (1 - lambda) * the waits of its tasks + lambda * its energy."""
+        if self.prediction and self.prediction.work:
+            return self._predicted_cost(position, step0, tour)
         arr = self.arrivals(position, step0, tour)
         wait = sum(arr)
         last = tour[-1].pos if tour else position
@@ -67,6 +73,24 @@ class Objective:
             energy -= sum(self.duration(task) for task in tour)
         return (1 - self.lam) * wait + self.lam * energy
 
+    def _predicted_cost(self, position: Cell, step: int, tour: list[Task]) -> float:
+        prediction = self.prediction
+        travel, wait, elapsed = 0.0, 0.0, float(step)
+        previous = None
+        for task in tour:
+            leg = (prediction.departure(previous, task.pos) if previous is not None
+                   else self.grid.dist(position, task.pos))
+            elapsed += leg + self.duration(task)
+            travel += leg
+            count, hidden_travel, offset = prediction.work.get(task, (0, 0, 0))
+            wait += (1 + count) * elapsed + offset
+            elapsed += hidden_travel + count * self.service_time
+            travel += hidden_travel
+            previous = task
+        travel += (prediction.departure(previous, self.depot) if previous is not None
+                   else self.grid.dist(position, self.depot))
+        return (1 - self.lam) * wait + self.lam * travel
+
     def total_cost(self, positions: list[Cell], step0: int, tours: Tours) -> float:
         """J for a set of tours, one per robot."""
         return sum(self.tour_cost(p, step0, tour) for p, tour in zip(positions, tours))
@@ -74,6 +98,9 @@ class Objective:
     def insertion_delta(self, position: Cell, step0: int, tour: list[Task], arr: list[int],
                         task: Task, k: int) -> float:
         """Cost change from inserting task at index k of tour (arr = its arrivals)."""
+        if self.prediction and self.prediction.work:
+            inserted = tour[:k] + [task] + tour[k:]
+            return self.tour_cost(position, step0, inserted) - self.tour_cost(position, step0, tour)
         d = self.grid.dist
         prev = position if k == 0 else tour[k - 1].pos
         at_prev = step0 if k == 0 else arr[k - 1]

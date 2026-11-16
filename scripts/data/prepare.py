@@ -1,6 +1,7 @@
 """Prepare validated records for a selected study; keep all source files unchanged."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 import hashlib
 import itertools
 import json
@@ -10,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from mrta import make_instance, run, IDLE_POLICIES
-from scripts.data.study_config import (ALL_SERIES, KEYS, ROOT, add_study_arguments,
+from scripts.data.study_config import (ALL_SERIES, KEYS, OFFLINE_BASELINE, ROOT, add_study_arguments,
                                       study_definition, study_from_args, series_for)
 
 OUT = ROOT / 'results/prepared'  # Default output; retained for recovery helpers.
@@ -285,6 +286,30 @@ def recover_records(runs,jobs,study,meta):
             pd.DataFrame([t for r in recovered for t in r['robots']]),paths)
 
 
+def offline_baseline_runs(directory, reference):
+    """Select the separately collected baseline on the reference study grid."""
+    baseline = study_definition(directory, robots=reference.robots,
+                                services=reference.services, lambdas=reference.lambdas)
+    baseline.seeds = reference.seeds
+    baseline.scenario = reference.scenario.copy()
+    baseline.configurations = baseline.detailed_configurations = [OFFLINE_BASELINE]
+    metadata = source_metadata(baseline)
+    raw = pd.read_csv(baseline.runs)
+    runs = choose_runs(raw, baseline, metadata)
+    if baseline.horizon != reference.horizon:
+        raise ValueError('Offline baseline and reference study have different horizons')
+    return baseline, raw, runs
+
+
+def append_offline_baseline(runs, baseline):
+    combined = pd.concat([runs, baseline], ignore_index=True)
+    if combined.duplicated(KEYS).any():
+        raise ValueError('Offline baseline overlaps existing study runs')
+    if not combined.groupby('seed').known.nunique().eq(1).all():
+        raise ValueError('Offline baseline and reference study do not share the same task sets')
+    return combined
+
+
 def prepare(recover=False,jobs=4,study=None):
     if jobs<1:raise ValueError('jobs must be positive')
     study=study or study_definition()
@@ -300,6 +325,17 @@ def prepare(recover=False,jobs=4,study=None):
         sources += [study.tasks,study.robot_records]
     else:
         raise ValueError('Task/robot sources missing. Use --recover to replay this study, or supply their paths in study JSON.')
+    if study.offline_baseline_source is not None:
+        baseline, baseline_raw, baseline_runs = offline_baseline_runs(study.offline_baseline_source, study)
+        baseline_tasks, baseline_robots = normalize_records(
+            pd.read_csv(baseline.tasks), pd.read_csv(baseline.robot_records),
+            baseline_raw, baseline_runs, baseline)
+        runs = append_offline_baseline(runs, baseline_runs)
+        tasks = pd.concat([tasks, baseline_tasks], ignore_index=True)
+        robots = pd.concat([robots, baseline_robots], ignore_index=True)
+        study = replace(study, configurations=[*study.configurations, OFFLINE_BASELINE],
+                        detailed_configurations=[*study.detailed_configurations, OFFLINE_BASELINE])
+        sources += [baseline.runs, baseline.tasks, baseline.robot_records, baseline.metadata]
     validate_records(runs,tasks,robots,study.detailed_configurations)
     runs=runs.sort_values(KEYS).reset_index(drop=True)
     tasks=tasks.sort_values(KEYS+['task']).reset_index(drop=True)
@@ -320,6 +356,8 @@ def prepare(recover=False,jobs=4,study=None):
     settings=dict(name=study.name,robots=int(study.robots),services=study.services,lambdas=study.lambdas,
                   seeds=study.seeds,configurations=study.configurations,detailed_configurations=study.detailed_configurations,
                   horizon=int(study.horizon),scenario=study.scenario,alphas=alphas)
+    if study.offline_baseline_source is not None:
+        settings["offline_baseline_source"] = str(study.offline_baseline_source)
     metadata=dict(schema_version=2,preparation_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         settings=settings,coverage=dict(runs_configurations=len(study.configurations),tasks_and_robots_configurations=len(study.detailed_configurations)),
         legacy_missing_alpha_runs=int((runs.idle.ne('home')&runs.alpha.isna()).sum()),

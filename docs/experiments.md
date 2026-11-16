@@ -91,9 +91,11 @@ probability 0.6, maximum cluster size/radius 6, α = 0.5 and horizon 10,000.
 The default rebuild reads the 21-value trade-off sweep from `results/tradeoff_21/`.
 Detailed figures still use the original six-value study selection.
 
-The trade-off covers all nine configurations. Detailed figures cover six:
+The trade-off covers ten configurations. Detailed figures cover seven:
 Greedy + home; Reassign + home, pseudo-depot and used-only; Local search + home
-and pseudo-depot. Missing detailed coverage is unavailable, not zero.
+and pseudo-depot; and Offline Greedy + home. The offline baseline uses prediction
+turned off and has zero cross-robot pickups whenever low-level tasks exist.
+Missing detailed coverage is unavailable, not zero.
 
 The current experiment reads these saved sources:
 
@@ -102,6 +104,7 @@ The current experiment reads these saved sources:
 | `results/tradeoff_step1/runs.csv` and `meta.json` | Run outcomes and provenance |
 | `results/task_distribution/tasks.csv` | Task assignments, completion times and discoverers |
 | `results/service_sharing_matrix/per_robot.csv` | Robot travel and pickup counts |
+| `results/offline_greedy_baseline/` | Offline baseline runs, tasks and robots for the matched scenarios |
 
 New collections save `runs.csv`, `tasks.csv`, `robots.csv` and `meta.json` together.
 

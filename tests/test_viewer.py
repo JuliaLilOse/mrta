@@ -210,7 +210,8 @@ def controller():
     v.show = lambda step: setattr(v, 'step', step)
     v.job_queue = Queue(maxsize=1)
     for name, value in [('robots',4),('seed',0),('n_high',5),('lam','.5'),
-                         ('algorithm','greedy'),('idle','home'),('service_time',5)]:
+                         ('algorithm','greedy'),('idle','home'),('service_time',5),
+                         ('predictive',False)]:
         setattr(v, name, variable(value))
     return v
 

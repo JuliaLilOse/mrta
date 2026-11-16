@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import random
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 Cell = tuple[int, int]
@@ -83,12 +83,23 @@ class Grid:
 
 
 @dataclass(frozen=True)
+class ClusterPrior:
+    probability: float = 0.6
+    max_size: int = 6
+    radius: int = 6
+    # Generated instances supply a section for each sensor. Hand-built instances
+    # use all reachable cells within the radius.
+    sections: tuple[tuple[int, int], ...] = ()
+
+
+@dataclass(frozen=True)
 class Instance:
     """A problem to solve: the grid, the depot D and the high-level tasks T_H
     (each carrying its hidden cluster of T_L tasks). Never modified."""
     grid: Grid
     depot: Cell
     high_tasks: tuple[Task, ...]
+    cluster_prior: ClusterPrior = field(default_factory=ClusterPrior, repr=False, compare=False)
 
     def __post_init__(self):
         object.__setattr__(self, "high_tasks", tuple(self.high_tasks))
@@ -145,4 +156,5 @@ def make_instance(width=80, height=40, obstacles=frozenset(), depot=None,
                 cluster.append(Task(next_id, c, "L"))
                 next_id += 1
         high.append(Task(high_id, pos, "H", tuple(cluster)))
-    return Instance(grid, depot, high)
+    sections = tuple((i * width // n_high, (i + 1) * width // n_high) for i in range(n_high))
+    return Instance(grid, depot, high, ClusterPrior(reveal_prob, max_cluster_size, cluster_radius, sections))

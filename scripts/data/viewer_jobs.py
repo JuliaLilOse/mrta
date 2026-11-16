@@ -12,6 +12,7 @@ class Settings:
     algorithm: str
     idle: str
     service_time: int
+    predictive: bool = False
 
 
 def run_job(settings, outbox, horizon=10000, preview=False):
@@ -27,7 +28,7 @@ def run_job(settings, outbox, horizon=10000, preview=False):
             outbox.put(('preview', inst))
         result = run(inst, m=settings.robots, lam=settings.lam, horizon=horizon,
                      algorithm=settings.algorithm, idle=settings.idle,
-                     service_time=settings.service_time, record=True)
+                     service_time=settings.service_time, record=True, predictive=settings.predictive)
         outbox.put(('ok', (inst, result)))
     except Exception as exc:
         outbox.put(('error', f'{type(exc).__name__}: {exc}'))

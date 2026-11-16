@@ -478,3 +478,53 @@ def test_unreachable_task_is_rejected():
     inst = Instance(Grid(5, 5, wall), depot=(0, 0), high_tasks=[Task(0, (3, 3), "H")])
     with pytest.raises(ValueError, match="reachable"):
         run(inst)
+
+
+def test_offline_greedy_serves_discoverers_cluster_before_next_sensor():
+    low = Task(3, (1, 0), "L")
+    highs = (Task(1, (0, 0), "H", (low,)), Task(2, (0, 0), "H"))
+    instance = Instance(Grid(3, 1), (0, 0), highs)
+
+    result = run(instance, m=1, lam=0, algorithm="offline_greedy", service_time=2, record=True)
+
+    first, second = result.plans[0][1][0]
+    # Equal-cost insertions put the last inserted sensor first.
+    assert (first, second) == highs[::-1]
+    assert result.served_by[low] == result.discovered_by[low]
+    assert result.done_at[low] == 3
+
+    instance = Instance(instance.grid, instance.depot, highs[::-1])
+    result = run(instance, m=1, lam=0, algorithm="offline_greedy", service_time=2, record=True)
+    assert result.plans[0][1] == [list(highs)]
+    assert result.done_at[highs[0]] == 0
+    assert result.done_at[low] == 3
+    assert result.done_at[highs[1]] == 4
+
+
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
+def test_prediction_preserves_reveal_semantics(algorithm):
+    instance = make_instance(width=8, height=3, n_high=2, reveal_prob=1, max_cluster_size=2)
+    result = run(instance, m=2, algorithm=algorithm, predictive=True, service_time=2, record=True)
+
+    assert result.predictive
+    assert set(itertools.chain.from_iterable(result.plans[0][1])) == set(instance.high_tasks)
+    assert set(result.done_at) == set(instance.all_tasks)
+    for high in instance.high_tasks:
+        for low in high.cluster:
+            assert result.revealed_at[low] == result.done_at[high]
+            assert result.started_at[low] >= result.revealed_at[low]
+
+
+def test_predictive_objective_prices_expected_service_and_departure():
+    from mrta.prediction import Prediction
+    from mrta.problem import ClusterPrior
+
+    grid, depot = Grid(3, 1), (0, 0)
+    high = Task(1, (1, 0), "H")
+    prior = ClusterPrior(probability=0.5, max_size=1, radius=1)
+    prediction = Prediction(grid, depot, prior, [high], service_time=2)
+
+    waiting = Objective(grid, depot, lam=0, service_time=2, prediction=prediction)
+    energy = Objective(grid, depot, lam=1, service_time=2, prediction=prediction)
+    assert waiting.tour_cost(depot, 0, [high]) == 1 + 0.5 * 4
+    assert energy.tour_cost(depot, 0, [high]) == 0.5 * 2 + 0.5 * 4

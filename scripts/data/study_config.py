@@ -3,8 +3,10 @@ from dataclasses import dataclass, field
 import json
 from pathlib import Path
 
+OFFLINE_BASELINE = ('offline_greedy', 'home')
 KEYS = ['seed', 'service_time', 'robots', 'algorithm', 'idle', 'lam']
-ALGORITHM_NAMES = {'greedy': 'Greedy', 'greedy_reassign': 'Reassign', 'greedy_ls': 'Local search'}
+ALGORITHM_NAMES = {'greedy': 'Greedy', 'greedy_reassign': 'Reassign', 'greedy_ls': 'Local search',
+                   'offline_greedy': 'Offline Greedy'}
 POLICY_NAMES = {'home': 'home', 'pseudo_depot': 'pseudo-depot',
                 'pseudo_depot_used': 'pseudo-depot (used only)'}
 COLORS = {
@@ -17,9 +19,12 @@ COLORS = {
     ('greedy_ls', 'home'): '#d47933',
     ('greedy_ls', 'pseudo_depot'): '#bd5070',
     ('greedy_ls', 'pseudo_depot_used'): '#748f41',
+    ('offline_greedy', 'home'): '#6342a6',
+    ('offline_greedy', 'pseudo_depot'): '#33765e',
+    ('offline_greedy', 'pseudo_depot_used'): '#ad5647',
 }
 STYLES = {'home': '-', 'pseudo_depot': '--', 'pseudo_depot_used': ':'}
-MARKERS = {'greedy': 'o', 'greedy_reassign': 's', 'greedy_ls': '^'}
+MARKERS = {'greedy': 'o', 'greedy_reassign': 's', 'greedy_ls': '^', 'offline_greedy': 'D'}
 
 
 def configuration_name(algorithm, idle):
@@ -67,6 +72,7 @@ class Study:
     allow_missing_alpha: bool = False
     name: str = 'Study'
     tradeoff_source: Path | None = None
+    offline_baseline_source: Path | None = None
 
     @property
     def prepared(self):
@@ -99,8 +105,9 @@ def study_definition(study=None, out=None, robots=None, services=None, lambdas=N
     values = dict(spec)
     for key, default in defaults.items():
         values[key] = (base / values.get(key, default)).resolve()
-    if values.get('tradeoff_source') is not None:
-        values['tradeoff_source'] = (base / values['tradeoff_source']).resolve()
+    for key in ('tradeoff_source', 'offline_baseline_source'):
+        if values.get(key) is not None:
+            values[key] = (base / values[key]).resolve()
     values.setdefault('name', path.stem if path.is_file() else path.name)
     result = Study(**values)
     if out is not None:

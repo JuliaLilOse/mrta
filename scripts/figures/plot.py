@@ -20,9 +20,9 @@ from matplotlib.patches import Patch
 import numpy as np
 import pandas as pd
 
-from scripts.data.prepare import choose_runs, load, source_metadata
+from scripts.data.prepare import append_offline_baseline, choose_runs, load, offline_baseline_runs, source_metadata
 from scripts.data.study_config import ROOT, series_for, add_study_arguments, study_definition, study_from_args
-from scripts.data.study_config import KEYS, MEAN_COMPLETION, TOTAL_TRAVEL, ALGORITHM_NAMES
+from scripts.data.study_config import KEYS, MEAN_COMPLETION, TOTAL_TRAVEL, ALGORITHM_NAMES, OFFLINE_BASELINE
 
 OUT = ROOT / 'results/final'
 SETTING = ['service_time', 'algorithm', 'idle', 'lam']
@@ -47,9 +47,14 @@ def write_results_readme(settings, prepared, out, figure_names, tradeoff_setting
             f"Service durations: {settings['services']} · Detailed figures λ: {settings['lambdas']}\n\n"
             f"Trade-off λ: {tradeoff_settings['lambdas']}. Source: `{tradeoff_source}`.\n\n"
         )
+    baseline_note = ''
+    if list(OFFLINE_BASELINE) in settings['configurations']:
+        baseline_note = ("Offline Greedy + home is the reference baseline. Each robot serves its own "
+                         "discoveries, so its cross-robot pickup rate is zero when there are low-level tasks. "
+                         "Prediction is off for the baseline.\n\n")
     text=(f"# {settings['name']}: results\n\n"
           f"{settings['robots']} robots · {len(settings['seeds'])} matched scenarios\n\n"
-          f"{coverage}"
+          f"{coverage}{baseline_note}"
           f"Trade-off: {len(settings['configurations'])} configurations. Detailed figures: {len(settings['detailed_configurations'])}.\n\n"
           "## Main figures\n\n| Figure | Files |\n| --- | --- |\n"+'\n'.join(main_rows)+'\n\n'
           "## Supplementary figures\n\n| Figure | Files |\n| --- | --- |\n"+'\n'.join(supplementary_rows)+'\n\n'
@@ -66,7 +71,8 @@ def write_results_readme(settings, prepared, out, figure_names, tradeoff_setting
 
 
 # Color identifies the algorithm; line style identifies the idle policy.
-TRADEOFF_COLORS = {'greedy': '#454b54', 'greedy_reassign': '#2266a5', 'greedy_ls': '#ae550f'}
+TRADEOFF_COLORS = {'greedy': '#454b54', 'greedy_reassign': '#2266a5', 'greedy_ls': '#ae550f',
+                   'offline_greedy': '#6342a6'}
 TRADEOFF_STYLES = {'home': '-', 'pseudo_depot': (0, (5, 2.5)), 'pseudo_depot_used': (0, (1, 1.6))}
 TRADEOFF_POLICIES = {'home': 'Home', 'pseudo_depot': 'Pseudo-depot', 'pseudo_depot_used': 'Used only'}
 TRADEOFF_MARKERS = {'s': 'Best travel', 'D': 'Candidate trade-off', 'o': 'Best completion'}
@@ -469,13 +475,18 @@ def plot(prepared=None, output=None, tradeoff_source=None):
     if tradeoff_source is not None:
         source = study_definition(tradeoff_source, robots=settings['robots'], services=settings['services'])
         source.seeds = settings['seeds']
-        source.configurations = settings['configurations']
+        baseline_directory = settings.get('offline_baseline_source')
+        source.configurations = [pair for pair in settings['configurations']
+                                 if not baseline_directory or tuple(pair) != OFFLINE_BASELINE]
         source.scenario = settings['scenario'].copy()
         metadata = source_metadata(source)
         source.lambdas = metadata.get('args', {}).get('lam')
         if not source.lambdas:
             raise ValueError(f'Trade-off sweep settings are missing from {source.metadata}')
         tradeoff_runs = choose_runs(pd.read_csv(source.runs), source, metadata)
+        if baseline_directory:
+            _, _, baseline_runs = offline_baseline_runs(baseline_directory, source)
+            tradeoff_runs = append_offline_baseline(tradeoff_runs, baseline_runs)
         tradeoff_settings = {**settings, 'lambdas': source.lambdas}
         tradeoff_input = source.runs
     out.mkdir(parents=True,exist_ok=True)
@@ -502,7 +513,9 @@ def plot(prepared=None, output=None, tradeoff_source=None):
     if not summary.n.eq(count).all():raise ValueError('Missing matching scenarios in collaboration summaries')
     summary.to_csv(out/'collaboration_values.csv',index=False)
     draw_collaboration(summary,'collaboration','Cross-robot pickups',
-        'Low-level tasks completed by another robot',
+        ('Low-level tasks completed by another robot · Offline Greedy keeps discoveries with their robot'
+         if list(OFFLINE_BASELINE) in settings['detailed_configurations'] else
+         'Low-level tasks completed by another robot'),
         'Pickup rate (%)',settings,detailed,out,filename='04b_cross_robot_pickup_rate')
     ranked = ranked_travel_values(robots)
     ranked.to_csv(out/'ranked_robot_travel_values.csv',index=False)

@@ -1,5 +1,6 @@
 {
   "name": "Current service-time study",
+  "offline_baseline_source": "../results/offline_greedy_baseline",
   "tradeoff_source": "../results/tradeoff_21",
   "runs": "../results/tradeoff_step1/runs.csv",
   "tasks": "../results/task_distribution/tasks.csv",
