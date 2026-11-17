@@ -90,8 +90,9 @@ For custom sources or selections, copy `studies/current.json` and pass it with
 probability 0.6, maximum cluster size/radius 6, α = 0.5 and horizon 10,000.
 
 The default rebuild uses all 22 configurations from the matched algorithm
-sweeps for the main travel-budget frontier. Tables show the top two distinct
-algorithms at 600, 800, 1,000, and 1,250 mean fleet moves, ranked by mean completion.
+sweeps for the main travel-budget frontier. The figure labels the winners and runners-up at
+600, 800, 1,000, and 1,250 mean fleet moves. The companion Markdown table
+lists the top two distinct algorithms at each budget, ranked by mean completion.
 p90 is the average of the scenario-level 90th-percentile task completion times.
 Run `python -m scripts.figures.budget_comparisons` to rebuild the main frontier,
 boxplot, and three collaboration figures in `results/final/budget_comparisons/`.

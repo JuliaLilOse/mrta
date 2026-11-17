@@ -47,9 +47,11 @@ numerical summaries and an ordered README to `results/final/`. For another
 collected study, use `python -m scripts.results --study results/my_study`.
 
 The [main trade-off figure](results/final/budget_comparisons/01_tradeoff.svg) compares all 22
-tested configurations and lists the winner and runner-up at 600, 800, 1,000,
-and 1,250 mean fleet moves, with mean and p90 completion. The rebuild uses the
-saved runs from the algorithm-specific trade-off study below.
+tested configurations and labels the winner and runner-up at 600, 800, 1,000, and 1,250 mean
+fleet moves. The [companion table](results/final/budget_comparisons/tradeoff_budget_rankings.md)
+lists both the winner and runner-up with their settings, mean completion, and
+p90 completion. The rebuild uses the saved runs from the algorithm-specific
+trade-off study below.
 
 The [main boxplots](results/final/budget_comparisons/02_travel_budget_boxplots.svg) show completion
 and fleet travel across the matched scenarios for those same settings. Hatched

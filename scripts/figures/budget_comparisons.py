@@ -14,7 +14,7 @@ from scripts.figures.budget_boxplots import FIGURE_NAME as BOXPLOTS
 from scripts.figures.budget_boxplots import draw_budget_boxplots
 from scripts.figures.budget_collaboration import FIGURE_PREFIX, draw_budget_collaboration
 from scripts.figures.budget_tradeoff import FIGURE_NAME as TRADEOFF
-from scripts.figures.budget_tradeoff import draw_budget_tradeoff, summarize_runs
+from scripts.figures.budget_tradeoff import TABLE_NAME, draw_budget_tradeoff, summarize_runs, write_budget_table
 
 FOLDER = 'budget_comparisons'
 OUTPUT = ROOT / 'results' / 'final' / FOLDER
@@ -24,6 +24,7 @@ def build_budget_comparisons(source, out, study_settings=None):
     runs, points, settings = summarize_runs(source, study_settings)
     out.mkdir(parents=True, exist_ok=True)
     rankings = draw_budget_tradeoff(points, settings, out)
+    write_budget_table(rankings, out)
     draw_budget_boxplots(runs, points, rankings, settings, out)
     collaboration, sources = draw_budget_collaboration(rankings, settings, out)
     points.to_csv(out / 'tradeoff_values.csv', index=False)
@@ -59,6 +60,10 @@ def refresh_results_index(source, out, names, settings, collaboration_sources):
                 updated = updated.replace(f']({file})', f']({out.name}/{file})')
         file = 'tradeoff_budget_rankings.csv'
         updated = updated.replace(f']({file})', f']({out.name}/{file})')
+        if TRADEOFF in names:
+            csv_link = f'[Table values]({out.name}/{file})'
+            table_link = f'[Winner and runner-up table]({out.name}/{TABLE_NAME})'
+            updated = updated.replace(csv_link, f'{table_link} · [CSV]({out.name}/{file})')
         if updated != original:
             readme.write_text(updated)
 

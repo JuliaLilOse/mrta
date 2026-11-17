@@ -23,7 +23,7 @@ from scripts.data.prepare import append_offline_baseline, choose_runs, load, off
 from scripts.data.study_config import ROOT, series_for, add_study_arguments, study_definition, study_from_args
 from scripts.data.study_config import KEYS, MEAN_COMPLETION, TOTAL_TRAVEL, ALGORITHM_NAMES, OFFLINE_BASELINE
 from scripts.data.study_config import ALGORITHM_COLORS, POLICY_HATCHES, STYLES
-from scripts.figures.budget_tradeoff import BUDGETS
+from scripts.figures.budget_tradeoff import BUDGETS, TABLE_NAME
 from scripts.figures.budget_comparisons import BOXPLOTS as BUDGET_BOXPLOTS
 from scripts.figures.budget_comparisons import FOLDER as BUDGET_FOLDER
 from scripts.figures.budget_comparisons import build_budget_comparisons
@@ -75,9 +75,10 @@ def write_results_readme(settings, prepared, out, figure_names, tradeoff_setting
     if 'configuration_count' in tradeoff_settings:
         budgets = ', '.join(f'{budget:,}' for budget in BUDGETS[:-1]) + f', and {BUDGETS[-1]:,}'
         tradeoff_note = ("The main trade-off figure ranks algorithms by mean task completion within "
-                         "each mean travel budget. Its tables show the top two distinct algorithms and "
-                         f"their settings at {budgets} moves. p90 averages the scenario-level "
-                         f"90th percentiles. [Table values]({BUDGET_FOLDER}/tradeoff_budget_rankings.csv).\n\n")
+                         "each mean travel budget. The figure shows the winner and runner-up, "
+                         f"and the companion table gives their exact settings at {budgets} moves. "
+                         f"[Winner and runner-up table]({BUDGET_FOLDER}/{TABLE_NAME}) · "
+                         f"[CSV]({BUDGET_FOLDER}/tradeoff_budget_rankings.csv)\n\n")
         boxplot_note = ("The main boxplots show scenario-level mean completion and fleet travel "
                         "for the winner and runner-up. Hatched boxes show the same algorithm's "
                         "fastest tested home setting with prediction off within the same mean "
