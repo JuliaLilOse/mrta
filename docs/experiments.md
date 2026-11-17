@@ -74,6 +74,7 @@ must match, though `--jobs` may change.
 `python -m scripts.collect --help` lists all collection options.
 Collection defaults to 21 λ values (0 to 0.95 in steps of 0.05, plus 0.99).
 Use `--lam` to select a different sweep.
+Use `--seed-start 30 --seeds 30` to validate on fresh scenarios 30–59.
 Use `--configurations algorithm:idle ...` to select exact algorithm/policy pairs.
 
 For results, `--robots`, `--services`, `--lambdas` and `--alpha` select saved data.
@@ -88,10 +89,15 @@ For custom sources or selections, copy `studies/current.json` and pass it with
 `studies/current.json` defines the current settings: an 80×40 grid, reveal
 probability 0.6, maximum cluster size/radius 6, α = 0.5 and horizon 10,000.
 
-The default rebuild reads the 21-value trade-off sweep from `results/tradeoff_21/`.
-Detailed figures still use the original six-value study selection.
+The default rebuild uses all 22 configurations from the matched algorithm
+sweeps for the main travel-budget frontier. Tables show the top two distinct
+algorithms at 600, 800, 1,000, and 1,250 mean fleet moves, ranked by mean completion.
+p90 is the average of the scenario-level 90th-percentile task completion times.
+Run `python -m scripts.figures.budget_comparisons` to rebuild the main frontier,
+boxplot, and three collaboration figures in `results/final/budget_comparisons/`.
+Detailed figures use the original six-value study selection.
 
-The trade-off covers ten configurations. Detailed figures cover seven:
+Detailed figures cover seven configurations:
 Greedy + home; Reassign + home, pseudo-depot and used-only; Local search + home
 and pseudo-depot; and Offline Greedy + home. The offline baseline uses prediction
 turned off and has zero cross-robot pickups whenever low-level tasks exist.
@@ -105,6 +111,7 @@ The current experiment reads these saved sources:
 | `results/task_distribution/tasks.csv` | Task assignments, completion times and discoverers |
 | `results/service_sharing_matrix/per_robot.csv` | Robot travel and pickup counts |
 | `results/offline_greedy_baseline/` | Offline baseline runs, tasks and robots for the matched scenarios |
+| `results/tradeoff_21/` and `results/algorithm_tradeoffs/` | Matched prediction-off and prediction-on sweeps for the main frontier |
 
 New collections save `runs.csv`, `tasks.csv`, `robots.csv` and `meta.json` together.
 

@@ -61,6 +61,27 @@ class Objective:
             times.append(at)
         return times
 
+    def insertion_context(self, position: Cell, step: int, tour: list[Task]):
+        """Cache elapsed time and downstream task weight for candidate insertions."""
+        if not self.prediction or not self.prediction.work:
+            return self.arrivals(position, step, tour)
+        prediction = self.prediction
+        elapsed = [float(step)]
+        weights = []
+        previous = None
+        for task in tour:
+            leg = (prediction.departure(previous, task.pos) if previous is not None
+                   else self.grid.dist(position, task.pos))
+            count, hidden_travel, _ = prediction.work.get(task, (0, 0, 0))
+            elapsed.append(elapsed[-1] + leg + self.duration(task)
+                           + hidden_travel + count * self.service_time)
+            weights.append(1 + count)
+            previous = task
+        downstream = [0.0] * (len(tour) + 1)
+        for k in range(len(tour) - 1, -1, -1):
+            downstream[k] = downstream[k + 1] + weights[k]
+        return elapsed, downstream
+
     def tour_cost(self, position: Cell, step0: int, tour: list[Task]) -> float:
         """One robot's part of J: (1 - lambda) * the waits of its tasks + lambda * its energy."""
         if self.prediction and self.prediction.work:
@@ -95,12 +116,26 @@ class Objective:
         """J for a set of tours, one per robot."""
         return sum(self.tour_cost(p, step0, tour) for p, tour in zip(positions, tours))
 
-    def insertion_delta(self, position: Cell, step0: int, tour: list[Task], arr: list[int],
+    def insertion_delta(self, position: Cell, step0: int, tour: list[Task], arr,
                         task: Task, k: int) -> float:
-        """Cost change from inserting task at index k of tour (arr = its arrivals)."""
+        """Cost change from inserting task at index k of tour (arr = its insertion context)."""
         if self.prediction and self.prediction.work:
-            inserted = tour[:k] + [task] + tour[k:]
-            return self.tour_cost(position, step0, inserted) - self.tour_cost(position, step0, tour)
+            prediction = self.prediction
+            elapsed, downstream = arr
+            goal = tour[k].pos if k < len(tour) else self.depot
+            if k:
+                previous = tour[k - 1]
+                incoming = prediction.departure(previous, task.pos)
+                replaced = prediction.departure(previous, goal)
+            else:
+                incoming = self.grid.dist(position, task.pos)
+                replaced = self.grid.dist(position, goal)
+            count, hidden_travel, offset = prediction.work.get(task, (0, 0, 0))
+            duration = self.duration(task)
+            extra_travel = incoming + hidden_travel + prediction.departure(task, goal) - replaced
+            delay = extra_travel + duration + count * self.service_time
+            extra_wait = (1 + count) * (elapsed[k] + incoming + duration) + offset + downstream[k] * delay
+            return (1 - self.lam) * extra_wait + self.lam * extra_travel
         d = self.grid.dist
         prev = position if k == 0 else tour[k - 1].pos
         at_prev = step0 if k == 0 else arr[k - 1]

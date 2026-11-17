@@ -6,32 +6,26 @@ from pathlib import Path
 OFFLINE_BASELINE = ('offline_greedy', 'home')
 KEYS = ['seed', 'service_time', 'robots', 'algorithm', 'idle', 'lam']
 ALGORITHM_NAMES = {'greedy': 'Greedy', 'greedy_reassign': 'Reassign', 'greedy_ls': 'Local search',
-                   'offline_greedy': 'Offline Greedy'}
+                   'offline_greedy': 'Offline Greedy', 'offline_ls': 'Offline Local Search'}
 POLICY_NAMES = {'home': 'home', 'pseudo_depot': 'pseudo-depot',
                 'pseudo_depot_used': 'pseudo-depot (used only)'}
-COLORS = {
-    ('greedy', 'home'): '#7b8490',
-    ('greedy', 'pseudo_depot'): '#42a3ad',
-    ('greedy', 'pseudo_depot_used'): '#9c8b50',
-    ('greedy_reassign', 'home'): '#2577bc',
-    ('greedy_reassign', 'pseudo_depot'): '#269d87',
-    ('greedy_reassign', 'pseudo_depot_used'): '#9865b4',
-    ('greedy_ls', 'home'): '#d47933',
-    ('greedy_ls', 'pseudo_depot'): '#bd5070',
-    ('greedy_ls', 'pseudo_depot_used'): '#748f41',
-    ('offline_greedy', 'home'): '#6342a6',
-    ('offline_greedy', 'pseudo_depot'): '#33765e',
-    ('offline_greedy', 'pseudo_depot_used'): '#ad5647',
+ALGORITHM_COLORS = {
+    'greedy': '#1761D5',
+    'greedy_reassign': '#D02B73',
+    'greedy_ls': '#00836E',
+    'offline_greedy': '#7D9000',
+    'offline_ls': '#793BD2',
 }
 STYLES = {'home': '-', 'pseudo_depot': '--', 'pseudo_depot_used': ':'}
-MARKERS = {'greedy': 'o', 'greedy_reassign': 's', 'greedy_ls': '^', 'offline_greedy': 'D'}
+POLICY_HATCHES = {'home': '', 'pseudo_depot': '///', 'pseudo_depot_used': '...'}
+MARKERS = {'greedy': 'o', 'greedy_reassign': 's', 'greedy_ls': '^', 'offline_greedy': 'D', 'offline_ls': 'v'}
 
 
 def configuration_name(algorithm, idle):
     return f'{ALGORITHM_NAMES[algorithm]} + {POLICY_NAMES[idle]}'
 
 
-ALL_SERIES = [(a, i, configuration_name(a, i), COLORS[a, i], STYLES[i], MARKERS[a])
+ALL_SERIES = [(a, i, configuration_name(a, i), ALGORITHM_COLORS[a], STYLES[i], MARKERS[a])
               for a in ALGORITHM_NAMES for i in POLICY_NAMES]
 SELECTED_PAIRS = [('greedy', 'home'), ('greedy_reassign', 'home'),
                   ('greedy_reassign', 'pseudo_depot'), ('greedy_reassign', 'pseudo_depot_used'),
@@ -73,6 +67,7 @@ class Study:
     name: str = 'Study'
     tradeoff_source: Path | None = None
     offline_baseline_source: Path | None = None
+    budget_tradeoff_source: Path | None = None
 
     @property
     def prepared(self):
@@ -105,7 +100,7 @@ def study_definition(study=None, out=None, robots=None, services=None, lambdas=N
     values = dict(spec)
     for key, default in defaults.items():
         values[key] = (base / values.get(key, default)).resolve()
-    for key in ('tradeoff_source', 'offline_baseline_source'):
+    for key in ('tradeoff_source', 'offline_baseline_source', 'budget_tradeoff_source'):
         if values.get(key) is not None:
             values[key] = (base / values[key]).resolve()
     values.setdefault('name', path.stem if path.is_file() else path.name)
@@ -138,9 +133,11 @@ def study_definition(study=None, out=None, robots=None, services=None, lambdas=N
                 raise ValueError(f'{key} must contain nonnegative integers')
     if lambdas is not None or alpha is not None:
         result.tradeoff_source = None
+    if robots is not None or lambdas is not None or alpha is not None:
+        result.budget_tradeoff_source = None
     sources = {result.runs, result.tasks, result.robot_records, result.metadata}
     outputs = {result.prepared / n for n in ['runs.csv','tasks.csv','robots.csv','meta.json']}
-    outputs |= {result.final / n for n in ['tradeoff_values.csv','boxplot_values.csv',
+    outputs |= {result.final / n for n in ['tradeoff_values.csv','tradeoff_budget_rankings.csv','boxplot_values.csv',
                                          'collaboration_values.csv','manifest.json','README.md']}
     if sources & outputs:
         raise ValueError('Output paths overlap source records; choose another --out directory')

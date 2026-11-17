@@ -39,5 +39,6 @@ class Prediction:
         cells = self.cells.get(task)
         if not cells:
             return direct
+        distances = self.grid.distances_from(goal)
         return ((1 - self.probability) * direct
-                + self.probability * sum(self.grid.dist(c, goal) for c in cells) / len(cells))
+                + self.probability * sum(distances[c] for c in cells) / len(cells))

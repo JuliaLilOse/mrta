@@ -8,6 +8,7 @@ from .greedy import Greedy
 from .greedy_reassign import GreedyReassign
 from .greedy_ls import GreedyLocalSearch
 from .offline_greedy import OfflineGreedy
+from .offline_local_search import OfflineLocalSearch
 
 # Algorithms available by name in run(), scripts.collect and the GUI.
 ALGORITHMS: dict[str, type[Algorithm]] = {
@@ -15,6 +16,7 @@ ALGORITHMS: dict[str, type[Algorithm]] = {
     GreedyReassign.name: GreedyReassign,
     GreedyLocalSearch.name: GreedyLocalSearch,
     OfflineGreedy.name: OfflineGreedy,
+    OfflineLocalSearch.name: OfflineLocalSearch,
 }
 
-__all__ = ["ALGORITHMS", "Algorithm", "Greedy", "GreedyLocalSearch", "GreedyReassign", "OfflineGreedy"]
+__all__ = ["ALGORITHMS", "Algorithm", "Greedy", "GreedyLocalSearch", "GreedyReassign", "OfflineGreedy", "OfflineLocalSearch"]

@@ -47,6 +47,7 @@ def main():
     defaults = {name: p.default for name, p in inspect.signature(make_instance).parameters.items()}
     ap = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     ap.add_argument("--seeds", type=int, default=100, help="number of random scenarios")
+    ap.add_argument("--seed-start", type=int, default=0, help="first random scenario seed")
     ap.add_argument("--high", type=int, nargs="+", default=[30],
                     help="number(s) of sensors (high-level tasks)")
     ap.add_argument("--robots", type=int, nargs="+", default=[4, 8], help="number(s) of robots m")
@@ -69,6 +70,7 @@ def main():
                     help="largest cluster; each cluster has a random size from 1 to this")
     ap.add_argument("--cluster-radius", type=int, default=defaults["cluster_radius"],
                     help="max moves from a sensor to its low-level tasks")
+    ap.add_argument("--predictive", action="store_true", help="estimate hidden work during planning")
     ap.add_argument("--horizon", type=int, default=1000, help="time at which the simulation stops")
     ap.add_argument("--service-time", type=int, nargs="+", default=[0],
                     help="fixed non-preemptive service duration(s) for each low-level task")
@@ -79,6 +81,8 @@ def main():
     args = ap.parse_args()
     if args.seeds < 1:
         ap.error("--seeds must be at least 1")
+    if args.seed_start < 0:
+        ap.error("--seed-start must be nonnegative")
     if args.jobs < 1:
         ap.error("--jobs must be at least 1")
     if any(s < 0 for s in args.service_time):
@@ -94,7 +98,7 @@ def main():
 
     # Each scenario (seed, sensor count) runs in its own process; results come back in
     # scenario order, so run ids are the same whatever the number of jobs.
-    scenarios = list(itertools.product(range(args.seeds), args.high))
+    scenarios = list(itertools.product(range(args.seed_start, args.seed_start + args.seeds), args.high))
     signature = collection_signature(args, configs)
     checkpoint_dir = Path(args.out)/'checkpoints'/signature
     if args.resume and not checkpoint_dir.is_dir():
@@ -172,10 +176,10 @@ def run_scenario(scenario, args, configs):
             args.service_time, args.robots, configs, args.lam):
         policy = IDLE_POLICIES[idle](alpha) if alpha is not None else idle
         res = run(inst, m=m, lam=lam, horizon=args.horizon, algorithm=algo, idle=policy,
-                  service_time=service)
+                  service_time=service, predictive=getattr(args, "predictive", False))
         row = dict(seed=seed, algorithm=algo, idle=idle, alpha=alpha, lam=lam, robots=m, **params,
                    objective=res.objective, mean_wait=res.mean_wait, energy=res.energy,
-                   served=res.served, known=res.known, service_time=service,
+                   served=res.served, known=res.known, service_time=service, predictive=res.predictive,
                    mean_start_wait=res.mean_start_wait, mission_end=res.mission_end,
                    makespan=res.makespan, plan_seconds=res.plan_seconds)
         robot_rows = [dict(robot=i, tour_length=n) for i, n in enumerate(res.tour_lengths, 1)]

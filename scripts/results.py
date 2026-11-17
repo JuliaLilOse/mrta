@@ -18,7 +18,8 @@ def main():
     try:
         study = study_from_args(args)
         prepare(args.recover, args.jobs, study)
-        plot(study.prepared, study.final, study.tradeoff_source)
+        plot(study.prepared, study.final, study.tradeoff_source,
+             budget_tradeoff_source=study.budget_tradeoff_source)
     except (ValueError, FileNotFoundError) as exc:
         parser.error(str(exc))
 

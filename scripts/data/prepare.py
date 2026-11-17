@@ -57,7 +57,8 @@ def choose_runs(raw, study, meta):
         study.lambdas = sorted(float(l) for l in runs.lam.unique())
     if study.seeds is None:
         count = args.get('seeds', meta.get('seeds'))
-        study.seeds = list(range(count)) if isinstance(count,int) else sorted(int(s) for s in runs.seed.unique())
+        start = args.get('seed_start', 0)
+        study.seeds = list(range(start, start + count)) if isinstance(count,int) else sorted(int(s) for s in runs.seed.unique())
     if study.configurations is None:
         requested = args.get('configurations')
         if requested:
@@ -243,7 +244,8 @@ def recover_seed(job):
         if pd.isna(alpha):alpha=.5
         policy = IDLE_POLICIES[row['idle']](alpha=float(alpha)) if row['idle']!='home' else 'home'
         result = run(instance,m=int(row['robots']),algorithm=row['algorithm'],idle=policy,lam=row['lam'],
-                     service_time=int(row['service_time']),horizon=horizon)
+                     service_time=int(row['service_time']),horizon=horizon,
+                     predictive=row.get('predictive', False))
         if (result.energy!=row['energy'] or result.total_wait!=row['total_wait']
                 or result.mission_end!=row['mission_end'] or result.served!=row['known']):
             raise ValueError('Recovered mission differs from accepted outcomes')

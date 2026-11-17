@@ -22,7 +22,7 @@ class Greedy(Algorithm):
         tours = [list(tour) for tour in tours]
         remaining = list(tasks)
         while remaining:
-            arrs = [self.objective.arrivals(p, step, tour) for p, tour in zip(positions, tours)]
+            arrs = [self.objective.insertion_context(p, step, tour) for p, tour in zip(positions, tours)]
             best = None
             for task in remaining:
                 delta, i, k = self.best_insertion(positions, step, tours, arrs, task)

@@ -528,3 +528,40 @@ def test_predictive_objective_prices_expected_service_and_departure():
     energy = Objective(grid, depot, lam=1, service_time=2, prediction=prediction)
     assert waiting.tour_cost(depot, 0, [high]) == 1 + 0.5 * 4
     assert energy.tour_cost(depot, 0, [high]) == 0.5 * 2 + 0.5 * 4
+
+
+def test_offline_local_search_uses_local_search_initial_plan_and_keeps_sensor_order():
+    instance = make_instance(width=12, height=5, n_high=4, reveal_prob=1, seed=4)
+    options = dict(m=2, record=True, service_time=4)
+    online = run(instance, algorithm="greedy_ls", **options)
+    offline = run(instance, algorithm="offline_ls", **options)
+
+    assert offline.plans[0] == online.plans[0]
+    for robot, tour in enumerate(offline.plans[0][1]):
+        assert tour == sorted((task for task in instance.high_tasks
+                               if offline.served_by[task] == robot), key=offline.done_at.get)
+        for task, next_sensor in zip(tour, tour[1:]):
+            assert all(offline.done_at[low] <= offline.started_at[next_sensor] for low in task.cluster)
+    assert offline.served == len(instance.all_tasks)
+    assert offline.handoffs == 0
+
+
+def test_predictive_insertion_delta_matches_complete_tour_scoring():
+    from mrta.prediction import Prediction
+
+    instance = make_instance(width=12, height=5, n_high=4, reveal_prob=1, seed=4)
+    prediction = Prediction(instance.grid, instance.depot, instance.cluster_prior,
+                            instance.high_tasks, service_time=4)
+    objective = Objective(instance.grid, instance.depot, 0.7, service_time=4, prediction=prediction)
+    first, inserted, last, _ = instance.high_tasks
+    low = Task(100, instance.depot, "L")
+    objective.remaining[low] = 2
+    tour = [low, first, last]
+    position, step = instance.depot, 8
+    for candidate in (inserted, Task(101, first.pos, "L")):
+        context = objective.insertion_context(position, step, tour)
+        for k in range(1, len(tour) + 1):
+            delta = objective.insertion_delta(position, step, tour, context, candidate, k)
+            expected = (objective.tour_cost(position, step, tour[:k] + [candidate] + tour[k:])
+                        - objective.tour_cost(position, step, tour))
+            assert delta == pytest.approx(expected)

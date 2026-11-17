@@ -38,7 +38,7 @@ class GreedyLocalSearch(Greedy):
                 # what taking it out saves, against the cheapest place to put it back
                 removal = (cost(positions[i], step, tours[i][:k] + [task] + tours[i][k:])
                            - cost(positions[i], step, tours[i]))
-                arrs = [self.objective.arrivals(p, step, tour) for p, tour in zip(positions, tours)]
+                arrs = [self.objective.insertion_context(p, step, tour) for p, tour in zip(positions, tours)]
                 delta, j, at = self.best_insertion(positions, step, tours, arrs, task)
                 if delta < removal - self.EPS:
                     tours[j].insert(at, task)

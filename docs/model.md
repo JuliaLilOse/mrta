@@ -12,9 +12,8 @@ is instantaneous. Robots share discoveries, and collisions are not modeled.
 A complete mission ends when all tasks are finished and every robot is home;
 the time horizon can stop it earlier.
 
-Each configuration combines an **algorithm + idle policy**, such as
-**Reassign + pseudo-depot**. Three algorithms and three policies give nine
-configurations, described below.
+A configuration specifies a planning algorithm, an idle policy, and whether
+predictive planning is enabled.
 
 ### From Python
 
@@ -61,6 +60,7 @@ flags can select multiple values; see the [workflow](experiments.md) for example
 | Horizon | `--horizon` | `horizon` | 1000 | Time step at which the simulation stops. Tasks not served by then are left out of `tasks.csv`. |
 | L service duration | `--service-time` | `service_time` | 0 | Integer time units per low-level task. Started service is non-preemptive; high-level task service remains zero. |
 | Algorithm | `--algorithm` | `algorithm` | all / `greedy` | Task allocation method (see below). |
+| Predictive planning | `--predictive` | `predictive=True` | off | Score candidate routes using expected hidden work at unvisited sensors. |
 | Idle policy | `--idle` | `idle` | `home pseudo_depot` / `home` | Where a robot with no tasks goes (see below). |
 | Pseudo-depot α | `--alpha` | `idle=PseudoDepot(alpha=...)` | 0.5 | How far the pseudo-depots sit from the depot: 0 at the depot, 1 in the middle of their side's high-level tasks. Both pseudo-depot policies. |
 
@@ -80,16 +80,48 @@ $\lambda = 0$ prioritizes completion time; $\lambda = 1$ prioritizes travel.
 Because completion times are summed across tasks, the transition often occurs
 near $\lambda = 1$.
 
-Robots plan over known high-level tasks initially and update their routes when
-new tasks appear. Tasks already in service stay assigned to their robot.
+Robots plan over known high-level tasks initially. The algorithm determines how
+routes are updated when new tasks appear. Tasks already in service stay
+assigned to their robot.
 
 ### Algorithms
 
-| Algorithm | How it plans |
-| --- | --- |
-| Greedy (`greedy`) | Insert each task where it increases J least. On discovery, keep existing routes and insert the new tasks. |
-| Reassign (`greedy_reassign`) | Use the same insertion rule, but rebuild all unserved task assignments on discovery. |
-| Local search (`greedy_ls`) | Improve Greedy's plan by moving tasks within or between routes and reversing route sections when this lowers J. |
+| Algorithm | Initial sensor routes | On discovery |
+| --- | --- | --- |
+| Greedy (`greedy`) | Insert each sensor where it increases the route score least. | Insert the new tasks while keeping existing assignments and relative order. |
+| Reassign (`greedy_reassign`) | Use the Greedy initial planner. | Rebuild the routes for all pending tasks using Greedy insertion, keeping tasks already in service fixed. |
+| Local search (`greedy_ls`) | Start with Greedy, then move tasks within or between routes and reverse route sections when the changes lower the score. | Insert the new tasks, then run the same local improvements on the updated routes. |
+| Offline Greedy (`offline_greedy`) | Use Greedy to fix each robot's sensor assignment and visit order. | The discovering robot uses ordinary Greedy to order the revealed tasks and serves them before resuming its sensor route. |
+| Offline Local Search (`offline_ls`) | Use Local Search to fix each robot's sensor assignment and visit order. | Handle discoveries the same way as Offline Greedy. |
+
+### Predictive planning
+
+The simulator estimates hidden work once per sensor, before planning the
+initial routes, and reuses those estimates throughout the mission. It uses
+eligible cells in the sensor's section within the cluster radius, excluding
+the sensor and depot. It averages shortest-path distances from the sensor to
+those cells ($d_{\mathrm{first}}$) and between distinct pairs of cells
+($d_{\mathrm{between}}$), assuming a random cluster visit order.
+
+In the current study, 60% of visits reveal a cluster. Each cluster averages
+3.5 tasks, one first leg and 2.5 legs between tasks. Including visits without a
+cluster, the expected hidden work per sensor visit is
+
+$$0.6\,d_{\mathrm{first}} + 1.5\,d_{\mathrm{between}} + 2.1\,s,$$
+
+where $s$ is the service time per hidden task. The score also accounts for
+when each hidden task finishes and for the onward trip from either the sensor
+or the last task in the cluster.
+
+All five algorithms use prediction for the initial sensor routes. On discovery,
+**Greedy** uses the estimates when inserting new tasks, **Reassign** when
+rebuilding pending routes, and **Local Search** when inserting tasks and
+improving routes. **Offline Greedy** and **Offline Local Search** use prediction
+only at the start. The discoverer serves the actual cluster and resumes its
+fixed sensor route. Reported completion and travel use the actual mission.
+
+[Estimator](../mrta/prediction.py) · [Route scoring](../mrta/objective.py) ·
+[Simulator](../mrta/sim.py)
 
 ### Idle policies
 

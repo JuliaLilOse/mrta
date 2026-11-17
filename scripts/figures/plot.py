@@ -13,7 +13,6 @@ from pathlib import Path
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-from matplotlib.colors import to_rgb
 from matplotlib.lines import Line2D
 from matplotlib.ticker import LogLocator, MaxNLocator, NullFormatter, StrMethodFormatter
 from matplotlib.patches import Patch
@@ -23,22 +22,40 @@ import pandas as pd
 from scripts.data.prepare import append_offline_baseline, choose_runs, load, offline_baseline_runs, source_metadata
 from scripts.data.study_config import ROOT, series_for, add_study_arguments, study_definition, study_from_args
 from scripts.data.study_config import KEYS, MEAN_COMPLETION, TOTAL_TRAVEL, ALGORITHM_NAMES, OFFLINE_BASELINE
+from scripts.data.study_config import ALGORITHM_COLORS, POLICY_HATCHES, STYLES
+from scripts.figures.budget_tradeoff import BUDGETS
+from scripts.figures.budget_comparisons import BOXPLOTS as BUDGET_BOXPLOTS
+from scripts.figures.budget_comparisons import FOLDER as BUDGET_FOLDER
+from scripts.figures.budget_comparisons import build_budget_comparisons
+from scripts.figures.budget_collaboration import FIGURE_PREFIX as BUDGET_COLLABORATION
+from scripts.figures.budget_collaboration import rank_color
 
 OUT = ROOT / 'results/final'
 SETTING = ['service_time', 'algorithm', 'idle', 'lam']
 FIGURES = ['01_tradeoff', '02_completion_time_boxplots', '03_total_fleet_tour_length_boxplots',
            '04b_cross_robot_pickup_rate', '05_ranked_robot_travel', '06_ranked_robot_tasks']
+ORIGINAL_BOXPLOTS = [f'{name}_original' for name in FIGURES[1:3]]
 
 def write_results_readme(settings, prepared, out, figure_names, tradeoff_settings, tradeoff_source):
     """Keep the generated output index short and specific to this study."""
     titles = dict(zip(FIGURES, ['Performance trade-off','Task completion times','Fleet travel',
         'Cross-robot pickup rate','Ranked robot travel','Ranked task counts']))
+    titles.update(zip(ORIGINAL_BOXPLOTS, ['Original task completion boxplots', 'Original fleet travel boxplots']))
+    titles[BUDGET_BOXPLOTS] = 'Completion and fleet travel at the reference budgets'
     main_rows=[]
     supplementary_rows=[]
-    for stem in figure_names:
-        title=titles.get(stem, 'Aligned tasks and travel · service '+stem.rsplit('_',1)[-1])
-        rows=supplementary_rows if stem in FIGURES[4:] else main_rows
-        rows.append(f"| {title} | [PNG]({stem}.png) · [SVG]({stem}.svg) |")
+    for figure in figure_names:
+        stem = Path(figure).name
+        label, _, service = stem.removesuffix('_original').rpartition('_')
+        title = titles.get(stem, f'Aligned tasks and travel · service {service}')
+        if label + '_' == BUDGET_COLLABORATION:
+            title = f'Task sharing and fleet travel by budget · service {service}'
+        if stem.startswith('07_aligned_') and stem.endswith('_original'):
+            title = f'Original aligned task and travel bars · service {service}'
+        supplementary = (stem in FIGURES[4:] or stem.endswith('_original')
+                         or (stem == FIGURES[3] and 'configuration_count' in tradeoff_settings))
+        rows = supplementary_rows if supplementary else main_rows
+        rows.append(f"| {title} | [PNG]({figure}.png) · [SVG]({figure}.svg) |")
     coverage = (
         f"Service durations: {settings['services']} · λ: {settings['lambdas']}\n\n"
     )
@@ -48,18 +65,35 @@ def write_results_readme(settings, prepared, out, figure_names, tradeoff_setting
             f"Trade-off λ: {tradeoff_settings['lambdas']}. Source: `{tradeoff_source}`.\n\n"
         )
     baseline_note = ''
-    if list(OFFLINE_BASELINE) in settings['configurations']:
-        baseline_note = ("Offline Greedy + home is the reference baseline. Each robot serves its own "
+    if settings.get('offline_baseline_source'):
+        baseline_note = ("Offline Greedy + home is the reference baseline for the detailed figures. Each robot serves its own "
                          "discoveries, so its cross-robot pickup rate is zero when there are low-level tasks. "
                          "Prediction is off for the baseline.\n\n")
+    tradeoff_count = tradeoff_settings.get('configuration_count', len(settings['configurations']))
+    tradeoff_note = 'Trade-off points are means; whiskers show one scenario standard deviation. '
+    boxplot_note = 'Boxplot lines show means; boxes show the middle 50%. Outlier dots are omitted. '
+    if 'configuration_count' in tradeoff_settings:
+        budgets = ', '.join(f'{budget:,}' for budget in BUDGETS[:-1]) + f', and {BUDGETS[-1]:,}'
+        tradeoff_note = ("The main trade-off figure ranks algorithms by mean task completion within "
+                         "each mean travel budget. Its tables show the top two distinct algorithms and "
+                         f"their settings at {budgets} moves. p90 averages the scenario-level "
+                         f"90th percentiles. [Table values]({BUDGET_FOLDER}/tradeoff_budget_rankings.csv).\n\n")
+        boxplot_note = ("The main boxplots show scenario-level mean completion and fleet travel "
+                        "for the winner and runner-up. Hatched boxes show the same algorithm's "
+                        "fastest tested home setting with prediction off within the same mean "
+                        "travel budget, where applicable. Lines inside boxes mark means. "
+                        "Boxes show the middle 50%, and dots show observations beyond the whiskers.\n\n")
+        boxplot_note += ("The collaboration bars compare the same budget-selected winner and "
+                         "runner-up. The task and travel rows share the within-mission task ranks. "
+                         "Hatching marks low-level tasks completed by a robot other than the discoverer.\n\n")
     text=(f"# {settings['name']}: results\n\n"
           f"{settings['robots']} robots · {len(settings['seeds'])} matched scenarios\n\n"
           f"{coverage}{baseline_note}"
-          f"Trade-off: {len(settings['configurations'])} configurations. Detailed figures: {len(settings['detailed_configurations'])}.\n\n"
+          f"Trade-off: {tradeoff_count} configurations. Detailed figures: {len(settings['detailed_configurations'])}.\n\n"
           "## Main figures\n\n| Figure | Files |\n| --- | --- |\n"+'\n'.join(main_rows)+'\n\n'
           "## Supplementary figures\n\n| Figure | Files |\n| --- | --- |\n"+'\n'.join(supplementary_rows)+'\n\n'
-          "Trade-off points are means; whiskers show one scenario standard deviation. "
-          "Boxplot lines show means; boxes show the middle 50%. Y-axes fit all whiskers and means with minimal padding; outlier dots are omitted. Collaboration bands show variation, not confidence intervals.\n\n"
+          f"{tradeoff_note}"
+          f"{boxplot_note}Collaboration bands show variation, not confidence intervals.\n\n"
           "Rank colors identify within-mission ranks. Aligned panels share task ranks. "
           "Task labels show mean collaboration (% of low-level tasks); travel labels show "
           "mean robots completing at least one task. Hatching marks cross-robot pickups.\n\n"
@@ -71,9 +105,6 @@ def write_results_readme(settings, prepared, out, figure_names, tradeoff_setting
 
 
 # Color identifies the algorithm; line style identifies the idle policy.
-TRADEOFF_COLORS = {'greedy': '#454b54', 'greedy_reassign': '#2266a5', 'greedy_ls': '#ae550f',
-                   'offline_greedy': '#6342a6'}
-TRADEOFF_STYLES = {'home': '-', 'pseudo_depot': (0, (5, 2.5)), 'pseudo_depot_used': (0, (1, 1.6))}
 TRADEOFF_POLICIES = {'home': 'Home', 'pseudo_depot': 'Pseudo-depot', 'pseudo_depot_used': 'Used only'}
 TRADEOFF_MARKERS = {'s': 'Best travel', 'D': 'Candidate trade-off', 'o': 'Best completion'}
 
@@ -101,12 +132,12 @@ def draw_tradeoff(stats, series, settings, out):
             zoom.set_yscale('log')
         for algo, idle, *_ in series:
             q = panel[panel.algorithm.eq(algo) & panel.idle.eq(idle)].sort_values('lam')
-            color = TRADEOFF_COLORS[algo]
+            color = ALGORITHM_COLORS[algo]
             ax.errorbar(q.travel, q.completion, xerr=q.travel_sd, yerr=q.completion_sd,
                         fmt='none', ecolor=color, alpha=.13, elinewidth=.6, zorder=1)
-            ax.plot(q.travel, q.completion, color=color, linestyle=TRADEOFF_STYLES[idle],
+            ax.plot(q.travel, q.completion, color=color, linestyle=STYLES[idle],
                     lw=1.15, zorder=2)
-            zoom.plot(q.travel, q.completion, color=color, linestyle=TRADEOFF_STYLES[idle],
+            zoom.plot(q.travel, q.completion, color=color, linestyle=STYLES[idle],
                       lw=.85)
 
             if q.empty:
@@ -161,9 +192,9 @@ def draw_tradeoff(stats, series, settings, out):
              ha='center', fontsize=8.5, color='#505a64')
     algorithms = dict.fromkeys(algo for algo, *_ in series)
     policies = dict.fromkeys(idle for _, idle, *_ in series)
-    handles = [Line2D([], [], color=TRADEOFF_COLORS[algo], lw=1.4,
+    handles = [Line2D([], [], color=ALGORITHM_COLORS[algo], lw=1.4,
                       label=ALGORITHM_NAMES[algo]) for algo in algorithms]
-    handles += [Line2D([], [], color='#454b54', linestyle=TRADEOFF_STYLES[idle], lw=1.4,
+    handles += [Line2D([], [], color='#454b54', linestyle=STYLES[idle], lw=1.4,
                        label=TRADEOFF_POLICIES[idle]) for idle in policies]
     handles += [Line2D([], [], linestyle='none', marker=marker, ms=3.2, markeredgewidth=.7,
                        markerfacecolor='#454b54' if marker == 'D' else 'white',
@@ -179,7 +210,8 @@ def draw_tradeoff(stats, series, settings, out):
     fig.savefig(out / '01_tradeoff.svg', facecolor='white')
     plt.close(fig)
 
-def draw_boxes(data, column, metric, title, ylabel, subtitle, settings, series, out):
+def draw_boxes(data, column, metric, title, ylabel, subtitle, settings, series, out, *,
+               filename=None, preserve=False):
     services, lambdas = settings['services'], settings['lambdas']
     fig, axes = plt.subplots(len(services), 1, figsize=(14, max(6,4*len(services)+1)), squeeze=False)
     group_spacing = .78
@@ -212,6 +244,7 @@ def draw_boxes(data, column, metric, title, ylabel, subtitle, settings, series, 
             for box in boxes['boxes']:
                 box.set_facecolor(color)
                 box.set_alpha(.75)
+                box.set_hatch(POLICY_HATCHES[idle])
         ax.set_xticks(np.arange(len(lambdas))*group_spacing, [f'{lam:g}' for lam in lambdas])
         ax.set_xlim(-.45, (len(lambdas)-1)*group_spacing + .45)
         # Fit the displayed whiskers and means, with minimal breathing room.
@@ -231,15 +264,18 @@ def draw_boxes(data, column, metric, title, ylabel, subtitle, settings, series, 
     fig.text(.5,.94,f"{settings['robots']} robots · {len(settings['seeds'])} matched scenarios · Panel scales differ",
              ha='center',fontsize=11)
     fig.text(.5,.913,subtitle,ha='center',fontsize=10,color='#505a64')
-    handles=[Patch(facecolor=color,label=label.replace(' + ',' · '))
+    handles=[Patch(facecolor=color, edgecolor='#20262d', hatch=POLICY_HATCHES[idle],
+                   label=label.replace(' + ',' · '))
              for algo,idle,label,color,*_ in series]
     fig.legend(handles=handles,loc='lower center',bbox_to_anchor=(.5,.063),
                ncol=min(3,len(handles)),frameon=False,fontsize=10,columnspacing=2,labelspacing=.7)
     fig.text(.5,.034,'Line: mean · Box: middle 50% · Whiskers: within 1.5 × IQR',
              ha='center',fontsize=10,color='#505a64')
     fig.subplots_adjust(left=.075,right=.985,top=.86,bottom=.16,hspace=.45)
-    fig.savefig(out / f'{metric}.png', dpi=170, facecolor='white')
-    fig.savefig(out / f'{metric}.svg', facecolor='white')
+    for ext in ('png', 'svg'):
+        path = out / f'{filename or metric}.{ext}'
+        if not preserve or not path.exists():
+            fig.savefig(path, dpi=170, facecolor='white')
     plt.close(fig)
     return stats
 
@@ -328,24 +364,20 @@ def ranked_task_values(robots):
     return ranked.groupby(SETTING+['rank']).agg(**aggregation).reset_index()
 
 
-ROBOT_RANK_COLORS = ['#64a5d2', '#edaa62', '#79b894', '#bb91c5',
-                     '#e58686', '#c6bb68', '#85c4c7', '#a59c90']
-
-
-def rank_color(rank, fleet):
-    """One distinct color per within-mission robot rank, shared by all panels."""
-    if fleet <= len(ROBOT_RANK_COLORS):
-        return to_rgb(ROBOT_RANK_COLORS[int(rank)-1])
-    return plt.get_cmap('turbo')((rank-1)/max(1,fleet-1))[:3]
-
-
-def draw_ranked_travel(values, settings, series, out, task_counts=False, aligned=False, bar_metrics=None):
+def draw_ranked_travel(values, settings, series, out, task_counts=False, aligned=False,
+                       bar_metrics=None, preserve=False):
     services, lambdas = settings['services'], settings['lambdas']
     if aligned and len(services)>1:
         stems = []
         for service in services:
-            stems += draw_ranked_travel(values,{**settings,'services':[service]},series,out,aligned=True,bar_metrics=bar_metrics)
+            stems += draw_ranked_travel(values,{**settings,'services':[service]},series,out,
+                                        aligned=True,bar_metrics=bar_metrics,preserve=preserve)
         return stems
+    stem = f'07_aligned_tasks_and_travel_service_{services[0]:g}' if aligned else '06_ranked_robot_tasks' if task_counts else '05_ranked_robot_travel'
+    if preserve:
+        stem += '_original'
+        if all((out / f'{stem}.{ext}').exists() for ext in ('png', 'svg')):
+            return [stem]
     columns = 1
     fig, axes = plt.subplots(2 if aligned else len(services), columns,
         figsize=(18 if aligned else 16, 12 if aligned else 4.6*len(services)+2), squeeze=False)
@@ -415,9 +447,10 @@ def draw_ranked_travel(values, settings, series, out, task_counts=False, aligned
                ncol=min(5,len(handles)),frameon=False,fontsize=10,
                title=explanation,title_fontsize=10,columnspacing=1.5,labelspacing=.6)
     fig.subplots_adjust(top=.865,bottom=.205,hspace=.65,wspace=.18,left=.075,right=.985)
-    stem = f'07_aligned_tasks_and_travel_service_{services[0]:g}' if aligned else '06_ranked_robot_tasks' if task_counts else '05_ranked_robot_travel'
     for ext in ['png','svg']:
-        fig.savefig(out/f'{stem}.{ext}',facecolor='white')
+        path = out / f'{stem}.{ext}'
+        if not preserve or not path.exists():
+            fig.savefig(path,facecolor='white')
     plt.close(fig)
     return [stem]
 
@@ -465,14 +498,14 @@ def paired_service_comparisons(robots, settings):
     return per_scenario,pairs,summary
 
 
-def plot(prepared=None, output=None, tradeoff_source=None):
+def plot(prepared=None, output=None, tradeoff_source=None, *, budget_tradeoff_source=None):
     prepared = Path(prepared) if prepared is not None else ROOT/'results/prepared'
     out = Path(output) if output is not None else OUT
     runs,tasks,robots,meta = load(prepared,with_metadata=True)
     settings = meta['settings']
     detailed = series_for(settings['detailed_configurations'])
     tradeoff_runs, tradeoff_settings, tradeoff_input = runs, settings, prepared
-    if tradeoff_source is not None:
+    if budget_tradeoff_source is None and tradeoff_source is not None:
         source = study_definition(tradeoff_source, robots=settings['robots'], services=settings['services'])
         source.seeds = settings['seeds']
         baseline_directory = settings.get('offline_baseline_source')
@@ -490,21 +523,31 @@ def plot(prepared=None, output=None, tradeoff_source=None):
         tradeoff_settings = {**settings, 'lambdas': source.lambdas}
         tradeoff_input = source.runs
     out.mkdir(parents=True,exist_ok=True)
-    stats=tradeoff_runs.groupby(SETTING).agg(n=('seed','size'),travel=('energy','mean'),completion=('mean_wait','mean'),
-        travel_sd=('energy','std'),completion_sd=('mean_wait','std')).reset_index()
-    stats.loc[stats.n.eq(1), ['travel_sd', 'completion_sd']] = 0
+    if budget_tradeoff_source is not None:
+        tradeoff_input = Path(budget_tradeoff_source)
+        stats, rankings, tradeoff_settings, budget_figures, collaboration_sources = (
+            build_budget_comparisons(tradeoff_input, out / BUDGET_FOLDER, settings))
+        rankings.to_csv(out / 'tradeoff_budget_rankings.csv', index=False)
+    else:
+        stats=tradeoff_runs.groupby(SETTING).agg(n=('seed','size'),travel=('energy','mean'),completion=('mean_wait','mean'),
+            travel_sd=('energy','std'),completion_sd=('mean_wait','std')).reset_index()
+        stats.loc[stats.n.eq(1), ['travel_sd', 'completion_sd']] = 0
+        draw_tradeoff(stats,series_for(settings['configurations']),tradeoff_settings,out)
     stats.to_csv(out/'tradeoff_values.csv',index=False)
-    draw_tradeoff(stats,series_for(settings['configurations']),tradeoff_settings,out)
     chosen=runs[runs.detailed_records.eq(True)]
     count=len(settings['seeds'])
     lambdas = sorted(settings['lambdas'])
     half = (len(lambdas) + 1) // 2
     completion_settings = {**settings, 'lambdas': lambdas[:half]}
     tour_settings = {**settings, 'lambdas': lambdas[-half:]}
+    preserve_boxes = budget_tradeoff_source is not None
+    completion_name, travel_name = ORIGINAL_BOXPLOTS if preserve_boxes else FIGURES[1:3]
     box_stats=draw_boxes(tasks,'completion','02_completion_time_boxplots','Task completion times','Task completion time',
-        'High- and low-level tasks · Time from mission start',completion_settings,detailed,out)
+        'High- and low-level tasks · Time from mission start',completion_settings,detailed,out,
+        filename=completion_name,preserve=preserve_boxes)
     box_stats+=draw_boxes(chosen,'energy','03_total_fleet_tour_length_boxplots','Fleet travel','Fleet travel (moves)',
-        'One fleet total per scenario · Includes idle travel and depot return',tour_settings,detailed,out)
+        'One fleet total per scenario · Includes idle travel and depot return',tour_settings,detailed,out,
+        filename=travel_name,preserve=preserve_boxes)
     pd.DataFrame(box_stats).to_csv(out/'boxplot_values.csv',index=False)
     long=chosen.rename(columns={'cross_robot_pickup_rate':'collaboration'}).melt(
         id_vars=KEYS,value_vars=['collaboration'],var_name='metric',value_name='value')
@@ -527,17 +570,33 @@ def plot(prepared=None, output=None, tradeoff_source=None):
     bar_metrics.to_csv(out/'task_bar_collaboration_values.csv',index=False)
     draw_ranked_travel(ranked_tasks,settings,detailed,out,task_counts=True,bar_metrics=bar_metrics)
     ranked_tasks.to_csv(out/'aligned_task_travel_values.csv',index=False)
-    aligned_figures = draw_ranked_travel(ranked_tasks,settings,detailed,out,aligned=True,bar_metrics=bar_metrics)
+    aligned_figures = draw_ranked_travel(ranked_tasks,settings,detailed,out,aligned=True,
+                                        bar_metrics=bar_metrics,preserve=preserve_boxes)
     service_metrics, service_pairs, service_summary = paired_service_comparisons(robots,settings)
     for name, table in [('service_comparison_metrics',service_metrics),
                         ('paired_service_changes',service_pairs),('paired_service_summary',service_summary)]:
         table.to_csv(out/f'{name}.csv',index=False)
-    ordered_figures=FIGURES[:4]+aligned_figures+FIGURES[4:]
-    manifest=[dict(file=name+ext,source=str(tradeoff_input if name == '01_tradeoff' else prepared),sha256=hashlib.sha256((out/(name+ext)).read_bytes()).hexdigest())
-              for name in ordered_figures for ext in ['.png','.svg']]
+    ordered_figures = [*FIGURES[:4], *aligned_figures, *FIGURES[4:]]
+    if preserve_boxes:
+        ordered_figures = [*(f'{BUDGET_FOLDER}/{name}' for name in budget_figures), *FIGURES[3:],
+                           *ORIGINAL_BOXPLOTS, *aligned_figures]
+    manifest = []
+    for name in ordered_figures:
+        stem = Path(name).name
+        is_budget_bar = stem.startswith(BUDGET_COLLABORATION)
+        from_sweep = stem in ('01_tradeoff', BUDGET_BOXPLOTS) or is_budget_bar
+        for ext in ('.png', '.svg'):
+            path = out / (name + ext)
+            entry = dict(file=name + ext, source=str(tradeoff_input if from_sweep else prepared),
+                         sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+            if preserve_boxes and from_sweep:
+                entry['sources'] = tradeoff_settings['sources']
+                if is_budget_bar:
+                    entry['sources'] = [*entry['sources'], *collaboration_sources]
+            manifest.append(entry)
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     write_results_readme(settings,prepared,out,ordered_figures,tradeoff_settings,tradeoff_input)
-    print(f'Generated four results and supplements ({len(FIGURES)+len(aligned_figures)} PNG/SVG pairs) in {out}')
+    print(f'Generated results and supplements ({len(ordered_figures)} PNG/SVG pairs) in {out}')
 
 
 def main():
@@ -546,7 +605,8 @@ def main():
     args=parser.parse_args()
     try:
         study=study_from_args(args)
-        plot(study.prepared,study.final,study.tradeoff_source)
+        plot(study.prepared,study.final,study.tradeoff_source,
+             budget_tradeoff_source=study.budget_tradeoff_source)
     except (ValueError, FileNotFoundError) as exc:
         parser.error(str(exc))
 
