@@ -75,9 +75,7 @@ def rank_budgets(points):
         for budget in BUDGETS:
             ranked = (panel[panel.travel.le(budget)].sort_values(['completion', 'travel', 'algorithm'])
                       .drop_duplicates('algorithm').head(2))
-            if len(ranked) < 2:
-                raise ValueError(f'Fewer than two algorithms reach the {budget:,}-move budget')
-            tied = ranked.completion.nunique() == 1
+            tied = len(ranked) == 2 and ranked.completion.nunique() == 1
             for rank, row in enumerate(ranked.itertuples(), 1):
                 rows.append(dict(service_time=row.service_time, budget=budget, rank=1 if tied else rank,
                                  algorithm=row.algorithm, idle=row.idle, predictive=row.predictive,
@@ -98,12 +96,15 @@ def draw_rankings_box(ax, rankings):
     names = {**ALGORITHM_NAMES, 'greedy_ls': 'Local Search', 'offline_ls': 'Offline LS'}
     policies = {'home': '', 'pseudo_depot': 'pseudo-depot', 'pseudo_depot_used': 'used only'}
     values = [[], [], []]
-    for budget, pair in rankings.groupby('budget'):
+    for budget in BUDGETS:
+        pair = rankings[rankings.budget.eq(budget)].sort_values('rank')
         values[0].append((f'{budget:,}', ''))
-        for column, row in enumerate(pair.sort_values('rank').itertuples(), 1):
+        for column, row in enumerate(pair.itertuples(), 1):
             details = ' · '.join(filter(None, (policies[row.idle], 'pred. on' if row.predictive else '',
                                               'joint winner' if column == 2 and row.rank == 1 else '')))
             values[column].append((f'{names[row.algorithm]} · {row.completion:,.1f}', details))
+        for column in range(len(pair) + 1, 3):
+            values[column].append(('—', ''))
 
     style = dict(fontsize=7.3, color='#34414d')
     columns = []
@@ -133,13 +134,15 @@ def write_budget_table(rankings, out):
     for service, panel in rankings.groupby('service_time'):
         lines.extend([f'## Service time {service:g}', '',
                       '| Budget (moves) | Winner | Runner-up |', '| ---: | --- | --- |'])
-        for budget, pair in panel.groupby('budget'):
+        for budget in BUDGETS:
+            pair = panel[panel.budget.eq(budget)]
             entries = []
             for row in pair.sort_values('rank').itertuples():
-                tie = ' (joint winner)' if pair['rank'].eq(1).all() else ''
+                tie = ' (joint winner)' if len(pair) == 2 and pair['rank'].eq(1).all() else ''
                 entries.append(f'{configuration_text(row)}{tie} · λ {row.lam:.2f}<br>'
                                f'Mean completion time {row.completion:,.1f} · '
                                f'p90 completion time {row.p90_completion:,.1f}')
+            entries.extend(['—'] * (2 - len(entries)))
             lines.append(f"| {budget:,} | {' | '.join(entries)} |")
         lines.append('')
     (out / TABLE_NAME).write_text('\n'.join(lines), encoding='utf-8')

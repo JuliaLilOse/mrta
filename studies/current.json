@@ -4,8 +4,8 @@
   "tradeoff_source": "../results/tradeoff_21",
   "budget_tradeoff_source": "../results/algorithm_tradeoffs",
   "runs": "../results/tradeoff_step1/runs.csv",
-  "tasks": "../results/task_distribution/tasks.csv",
-  "robot_records": "../results/service_sharing_matrix/per_robot.csv",
+  "tasks": "../results/tradeoff_step1/tasks.csv",
+  "robot_records": "../results/tradeoff_step1/robots.csv",
   "metadata": "../results/tradeoff_step1/meta.json",
   "output": "../results",
   "robots": 8,
@@ -56,6 +56,5 @@
     "reveal_prob": 0.6,
     "max_cluster_size": 6,
     "cluster_radius": 6
-  },
-  "allow_missing_alpha": true
+  }
 }

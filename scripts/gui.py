@@ -351,11 +351,27 @@ class Viewer:
             widget.bind('<<ComboboxSelected>>', self.clear_dropdown_focus, add='+')
         numeric('High-level tasks', self.n_high, self.sensors_input, 1, MAX_SENSORS)
         numeric('Service time', self.service_time, self.service_input, 0, MAX_SERVICE_TIME)
-        toggle = ttk.Checkbutton(bar, text="Predictive planning",
+        toggles = ttk.Frame(bar)
+        toggles.pack(anchor="w")
+        toggle = ttk.Checkbutton(toggles, text="Predictive planning",
                                  variable=self.predictive)
-        toggle.pack(anchor="w")
+        toggle.pack(side="left")
         self.setting_widgets.append((toggle, "normal"))
+        # A display option, not a setting: it redraws without recalculating.
+        ttk.Checkbutton(toggles, text="Show routes", variable=self.show_routes,
+                        command=self.redraw_routes).pack(side="left", padx=(16, 0))
         return bar
+
+    def redraw_routes(self):
+        """Show or hide route lines and their legend group at the current step."""
+        if not hasattr(self, 'map_legend'):
+            return
+        self.map_legend.remove()
+        self.draw_legend(*self.legend_args)
+        if hasattr(self, 'res') and hasattr(self, 'trails'):
+            self.show(self.step)
+        else:
+            self.canvas.draw_idle()
 
     # --- simulation ---------------------------------------------------------
     def commit_number(self, variable, draft, label, lower, upper):
@@ -908,6 +924,7 @@ class Viewer:
                                 bbox_to_anchor=(.5,-.025),bbox_transform=self.ax.transAxes)
         self.ax.add_artist(key)
         self.map_legend = key
+        self.legend_args = (robots, discovery, pseudo_depot)
 
     def task_label(self, task, g):
         """Small name label beside a task, on whichever side keeps it inside the map."""
@@ -959,11 +976,16 @@ class Viewer:
             text.set_visible(self.show_names.get() and task in known_set)
 
         routes = self.show_routes.get()
+        # Tours end back at the depot (tour length counts that leg). A robot with no
+        # tasks left goes home too, unless a pseudo-depot policy may park it elsewhere.
+        home_when_idle = not issubclass(IDLE_POLICIES[self.res.idle], PseudoDepot)
         for i, path in enumerate(self.res.trajectories):
             if routes:
                 seg = path[:step + 1]
                 self.trails[i].set_data([p[0] for p in seg], [p[1] for p in seg])
                 plan = [path[step]] + [task.pos for task in remaining[i]]
+                if remaining[i] or home_when_idle:
+                    plan.append(self.inst.depot)
                 self.plan_lines[i].set_data([p[0] for p in plan], [p[1] for p in plan])
             self.trails[i].set_visible(routes)
             self.plan_lines[i].set_visible(routes)

@@ -47,34 +47,14 @@ tour length includes a shortest return to the depot that may not have been execu
 Completion percentiles and cluster-sharing rates are left undefined for
 incomplete task sets.
 
-## Reading figures
+## Reading the current figures
 
-| Figure | How to read it |
-| --- | --- |
-| Trade-off | Points show mean fleet travel and mean task completion time across scenarios. Whiskers show ±1 standard deviation. Each service panel has its own axis scales. |
-| Boxplots | Lines show means; boxes show the middle 50%; whiskers extend to observations within 1.5 × IQR. Outlier dots are hidden, but all data contribute to the statistics. Completion boxes pool tasks; travel boxes use one fleet total per scenario. |
-| Pickup rate curves | Lines show scenario means; bands show the middle 50%. Bands may be uneven around the mean and are not confidence intervals. |
-| Ranked task/travel bars | Segments average robot ranks across scenarios, including idle robots. Aligned panels use task-count ranks; separate travel plots rank by travel. Colors identify rank, not a fixed robot. Hatching marks low-level tasks completed by another robot. |
+Each point summarizes one λ setting across matched seeds. Its coordinates are
+mean fleet travel and mean task completion time, with each scenario weighted
+equally. Whiskers show ±1 standard deviation across scenarios. Squares mark the
+least travel on each curve and circles mark the fastest completion. Service-time
+columns use different axis scales.
 
-Task-bar labels show mean cross-robot pickup rates. Travel-bar labels show the
-mean number of robots completing at least one task. A visible segment does not
-mean that rank was active in every scenario. Missing pickup rates are excluded,
-with valid counts reported. Pooled task observations are not independent scenarios.
-
-## Reading comparisons
-
-Comparisons pair matching scenarios before summarizing changes.
-
-- **Service tables:** concentration measures the two busiest task-ranked robots'
-  share of tasks or travel. Pickup share uses all tasks; pickup rate uses only
-  low-level tasks. Share/rate changes are target minus baseline, in percentage points.
-- **Research tables:** positive completion-time or mission-duration reductions
-  mean faster performance; positive travel increases mean extra movement. Mission
-  duration includes depot return.
-- **Uncertainty:** pointwise 95% bootstrap intervals describe uncertainty in the
-  mean, without adjustment for multiple comparisons. Joint faster/less-travel
-  counts exclude ties; percentage changes exclude nonpositive baselines.
-
-More sharing alone does not establish better performance. Service
-duration also changes workload and discovery timing, so these comparisons do
-not isolate the benefit of collaboration.
+Solid and dashed lines in the nine-panel figure show prediction off and on,
+respectively. Every curve in the five-algorithm figure uses Home and prediction
+off. The lines connect the tested λ settings in order.

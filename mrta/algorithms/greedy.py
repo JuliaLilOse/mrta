@@ -21,24 +21,38 @@ class Greedy(Algorithm):
         """Repeatedly insert the task whose best insertion is cheapest. Returns new tours."""
         tours = [list(tour) for tour in tours]
         remaining = list(tasks)
+        if not remaining:
+            return tours
+
+        def evaluate(robot):
+            position, tour = positions[robot], tours[robot]
+            context = self.objective.insertion_context(position, step, tour)
+            return {task: self._best_slot(position, step, tour, context, task)
+                    for task in remaining}
+
+        # Only the tour that receives an insertion changes its candidate costs.
+        # Task order, then robot order, then slot order still resolve ties.
+        costs = [evaluate(robot) for robot in range(len(tours))]
         while remaining:
-            arrs = [self.objective.insertion_context(p, step, tour) for p, tour in zip(positions, tours)]
-            best = None
-            for task in remaining:
-                delta, i, k = self.best_insertion(positions, step, tours, arrs, task)
-                if best is None or delta < best[0]:
-                    best = (delta, task, i, k)
-            _, task, i, k = best
-            tours[i].insert(k, task)
+            task = min(remaining, key=lambda task: min(cost[task][0] for cost in costs))
+            _, robot, slot = min((cost[task][0], robot, cost[task][1])
+                                 for robot, cost in enumerate(costs))
+            tours[robot].insert(slot, task)
             remaining.remove(task)
+            if remaining:
+                costs[robot] = evaluate(robot)
         return tours
+
+    def _best_slot(self, position, step, tour, context, task):
+        slots = range(self.objective.locked_prefix(tour), len(tour) + 1)
+        return min((self.objective.insertion_delta(position, step, tour, context, task, slot), slot)
+                   for slot in slots)
 
     def best_insertion(self, positions, step, tours: Tours, arrs, task):
         """(delta, robot, index) of the cheapest place to insert task."""
         best = None
-        for i, (position, tour) in enumerate(zip(positions, tours)):
-            for k in range(self.objective.locked_prefix(tour), len(tour) + 1):
-                delta = self.objective.insertion_delta(position, step, tour, arrs[i], task, k)
-                if best is None or delta < best[0]:
-                    best = (delta, i, k)
+        for robot, (position, tour, context) in enumerate(zip(positions, tours, arrs)):
+            delta, slot = self._best_slot(position, step, tour, context, task)
+            if best is None or delta < best[0]:
+                best = delta, robot, slot
         return best

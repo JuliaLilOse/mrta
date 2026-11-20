@@ -48,21 +48,23 @@ def test_make_instance_is_reproducible_and_uses_distinct_cells():
     b = make_instance(n_high=8, reveal_prob=1.0, max_cluster_size=3, seed=7)
     assert [t.pos for t in a.all_tasks] == [t.pos for t in b.all_tasks]
     cells = [t.pos for t in a.all_tasks]
-    assert len(cells) == len(set(cells))
+    assert all(len({t.pos for t in h.cluster}) == len(h.cluster) for h in a.high_tasks)
     assert a.depot not in cells
     assert len({t.id for t in a.all_tasks}) == len(a.all_tasks)
 
 
-def test_sensors_are_spread_along_the_coast_with_clusters_in_their_own_section():
+def test_sensors_are_spread_along_the_coast_with_diamond_clusters():
     inst = make_instance(width=80, height=16, n_high=10, reveal_prob=1.0,
                          max_cluster_size=100, cluster_radius=6, seed=3)
+    crosses = False
     for i, high in enumerate(inst.high_tasks):
-        lo, hi = i * 8, (i + 1) * 8                     # 80 columns / 10 sections
-        assert lo + 2 <= high.pos[0] < hi - 2            # near the middle of its section
-        assert high.cluster                              # reveal_prob = 1
+        lo, hi = i * 8, (i + 1) * 8
+        assert lo + 2 <= high.pos[0] < hi - 2
+        assert high.cluster
         for low in high.cluster:
-            assert lo <= low.pos[0] < hi
-            assert inst.grid.dist(high.pos, low.pos) <= 6
+            assert 0 < inst.grid.dist(high.pos, low.pos) <= 6
+            crosses |= not lo <= low.pos[0] < hi
+    assert crosses
 
 
 def test_cluster_is_within_radius_by_path_not_straight_line():

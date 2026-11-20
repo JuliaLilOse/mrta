@@ -68,6 +68,8 @@ class Grid:
         return self._bfs[src]
 
     def dist(self, a: Cell, b: Cell) -> int:
+        if not self.obstacles and self.free(a) and self.free(b):
+            return abs(a[0] - b[0]) + abs(a[1] - b[1])
         # Distances are symmetric, so reuse whichever BFS is already cached.
         if b in self._bfs and a not in self._bfs:
             a, b = b, a
@@ -87,9 +89,6 @@ class ClusterPrior:
     probability: float = 0.6
     max_size: int = 6
     radius: int = 6
-    # Generated instances supply a section for each sensor. Hand-built instances
-    # use all reachable cells within the radius.
-    sections: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -109,6 +108,12 @@ class Instance:
         return list(self.high_tasks) + [low for high in self.high_tasks for low in high.cluster]
 
 
+def followup_cells(grid: Grid, parent: Cell, depot: Cell, radius: int) -> list[Cell]:
+    """Reachable survey cells within the shortest-path radius."""
+    return [cell for cell, distance in grid.distances_from(parent).items()
+            if 0 < distance <= radius and cell != depot]
+
+
 def make_instance(width=80, height=40, obstacles=frozenset(), depot=None,
                   n_high=10, reveal_prob=0.6, max_cluster_size=6, cluster_radius=6,
                   seed=0) -> Instance:
@@ -117,7 +122,7 @@ def make_instance(width=80, height=40, obstacles=frozenset(), depot=None,
     The coast is split into n_high equal sections along x, each with one sensor
     (high-level task) near the middle of its section, so sensors are spread
     along the coast. With probability reveal_prob a sensor hides a cluster of
-    low-level tasks in its own section, within cluster_radius moves of it. The
+    low-level tasks within cluster_radius shortest-path moves of it. The
     cluster's size is random, from 1 to max_cluster_size (fewer if there are
     not enough free cells nearby). The depot defaults to the middle of the shore. Only cells
     reachable from the depot are used.
@@ -149,12 +154,10 @@ def make_instance(width=80, height=40, obstacles=frozenset(), depot=None,
 
         cluster = []
         if rng.random() < reveal_prob:
-            moves_from_pos = grid.distances_from(pos)
-            near = [c for c in section if c != pos and moves_from_pos[c] <= cluster_radius]
+            cells = sorted(followup_cells(grid, pos, depot, cluster_radius))
             size = rng.randint(1, max_cluster_size)
-            for c in rng.sample(near, min(size, len(near))):
+            for c in rng.sample(cells, min(size, len(cells))):
                 cluster.append(Task(next_id, c, "L"))
                 next_id += 1
         high.append(Task(high_id, pos, "H", tuple(cluster)))
-    sections = tuple((i * width // n_high, (i + 1) * width // n_high) for i in range(n_high))
-    return Instance(grid, depot, high, ClusterPrior(reveal_prob, max_cluster_size, cluster_radius, sections))
+    return Instance(grid, depot, high, ClusterPrior(reveal_prob, max_cluster_size, cluster_radius))

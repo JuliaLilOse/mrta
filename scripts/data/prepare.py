@@ -236,7 +236,7 @@ def recover_seed(job):
         params = dict(scenario)
         for key in SCENARIO_KEYS:
             if key in row and pd.notna(row[key]):
-                params[key] = row[key] if key=='reveal_prob' else int(row[key])
+                params[key] = float(row[key]) if key == 'reveal_prob' else int(row[key])
         if 'n_high' not in params:
             raise ValueError('Recovery requires recorded scenario parameters')
         instance = make_instance(seed=seed,**params)
