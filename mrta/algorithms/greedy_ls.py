@@ -3,17 +3,15 @@ from .greedy import Greedy
 
 
 class GreedyLocalSearch(Greedy):
-    """Greedy cheapest insertion, as in Greedy, then local search on the plan after
-    every step (initial and each reveal). Two moves, each kept only if it lowers J:
+    """Local Search revisits earlier insertion decisions after GreedyInsert.
 
-        relocate   take one task out and put it at its cheapest place in any tour
-        2-opt      reverse a stretch of one tour
-
-    Repeats until neither move lowers J. Unlike Greedy, tasks already placed can move,
-    between robots too.
+    Initially, GreedyInsert places T_H in empty tours. Upon discovery, it adds
+    newly revealed low-level tasks to the remaining tours. Local Search can
+    then revise earlier assignments and visiting orders while keeping tasks
+    in service fixed.
     """
     name = "greedy_ls"
-    EPS = 1e-9          # smallest drop in J that counts as an improvement
+    EPS = 1e-9          # An accepted move must decrease J(Π) by more than EPS.
 
     def initial(self, positions, step, tasks):
         return self.improve(positions, step, super().initial(positions, step, tasks))
@@ -23,19 +21,24 @@ class GreedyLocalSearch(Greedy):
 
     def improve(self, positions, step, tours: Tours) -> Tours:
         tours = [list(tour) for tour in tours]
+        # Repeat both passes until neither improves J(Π). The | operator
+        # runs 2-opt even when relocation improves the tours.
         while self.relocate(positions, step, tours) | self.two_opt(positions, step, tours):
             pass
         return tours
 
     def relocate(self, positions, step, tours: Tours) -> bool:
-        """Move tasks one at a time to their cheapest place; True if any moved."""
+        """Try each movable task at its cheapest position in the same or another tour.
+
+        Keep improving relocations immediately and return whether any were made.
+        """
         cost = self.objective.tour_cost
         moved = False
         for i in range(len(tours)):
             k = self.objective.locked_prefix(tours[i])
             while k < len(tours[i]):
                 task = tours[i].pop(k)
-                # what taking it out saves, against the cheapest place to put it back
+                # Compare the saving from removal with the cost of reinsertion.
                 removal = (cost(positions[i], step, tours[i][:k] + [task] + tours[i][k:])
                            - cost(positions[i], step, tours[i]))
                 arrs = [self.objective.insertion_context(p, step, tour) for p, tour in zip(positions, tours)]
@@ -43,7 +46,7 @@ class GreedyLocalSearch(Greedy):
                 if delta < removal - self.EPS:
                     tours[j].insert(at, task)
                     moved = True
-                    if j == i and at <= k:      # put back earlier: the next task is one on
+                    if j == i and at <= k:      # The next task shifts to k + 1.
                         k += 1
                 else:
                     tours[i].insert(k, task)
@@ -51,7 +54,11 @@ class GreedyLocalSearch(Greedy):
         return moved
 
     def two_opt(self, positions, step, tours: Tours) -> bool:
-        """Reverse stretches of each tour while that lowers its cost; True if any did."""
+        """Apply 2-opt by reversing consecutive tasks within a single tour.
+
+        Accept each improving reversal immediately. Scan each tour until a
+        full pass finds no improvement, then return whether any tour changed.
+        """
         cost = self.objective.tour_cost
         changed = False
         for i, tour in enumerate(tours):

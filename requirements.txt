@@ -1,4 +1,4 @@
 matplotlib
-pytest
-seaborn
+numpy
 pandas
+pytest

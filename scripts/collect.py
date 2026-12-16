@@ -1,17 +1,12 @@
-"""Run every algorithm with the selected idle policies (or exact --configurations) for
-each lambda, sensor count, robot count and service time over several random instances
-and save the raw results. Every combination runs on the same seeds.
+"""Run all selected planning configurations on the same seeded scenarios.
 
-Writes three CSVs to the output folder (plot them with scripts/figures/plot.py), linked by `run`:
+The three CSVs share a run ID. Each row of runs.csv records the settings,
+objective, total and mean task completion times, and fleet travel. Each row
+of robots.csv gives one robot's tour length ℓ(π_i). Each row of tasks.csv
+gives a completed task's level and completion time C(t, Π) from mission start.
 
-    runs.csv     one row per run: scenario, algorithm, idle policy (and its alpha),
-                 lambda, J, wait, energy
-    robots.csv   one row per robot per run: its tour length
-    tasks.csv    one row per served task per run: its level (H/L) and wait
-
-Also writes meta.json: the command, date, git commit, files with uncommitted
-changes and every option, so a results folder can be
-traced back to the code and settings that made it.
+The accompanying meta.json records the command, date, git commit, uncommitted
+changes and settings used to produce the results.
 
     python -m scripts.collect
     python -m scripts.collect --seeds 30 --robots 4
@@ -49,7 +44,7 @@ def main():
     ap.add_argument("--seeds", type=int, default=100, help="number of random scenarios")
     ap.add_argument("--seed-start", type=int, default=0, help="first random scenario seed")
     ap.add_argument("--high", type=int, nargs="+", default=[30],
-                    help="number(s) of sensors (high-level tasks)")
+                    help="number(s) of high-level tasks")
     ap.add_argument("--robots", type=int, nargs="+", default=[4, 8], help="number(s) of robots m")
     ap.add_argument("--lam", type=float, nargs="+", default=TRADEOFF_LAMBDAS, help="lambda value(s), each in [0, 1]")
     ap.add_argument("--algorithm", nargs="+", choices=list(ALGORITHMS), default=list(ALGORITHMS),
@@ -61,15 +56,15 @@ def main():
                     help="exact algorithm:idle pairs to run, instead of every --algorithm with every --idle")
     ap.add_argument("--alpha", type=float, nargs="+", default=[0.5],
                     help="pseudo-depot position(s), each in [0, 1]: 0 at the depot, 1 in the "
-                         "middle of its side's sensors (pseudo-depot policies only)")
+                         "center of its side's high-level tasks (pseudo-depot policies only)")
     ap.add_argument("--width", type=int, default=defaults["width"], help="grid width (length of the coast)")
     ap.add_argument("--height", type=int, default=defaults["height"], help="grid height")
     ap.add_argument("--reveal-prob", type=float, default=defaults["reveal_prob"],
-                    help="chance a sensor hides a cluster")
+                    help="probability that a high-level task reveals a cluster")
     ap.add_argument("--max-cluster-size", type=int, default=defaults["max_cluster_size"],
                     help="largest cluster; each cluster has a random size from 1 to this")
     ap.add_argument("--cluster-radius", type=int, default=defaults["cluster_radius"],
-                    help="max moves from a sensor to its low-level tasks")
+                    help="max moves from a high-level task to its low-level tasks")
     ap.add_argument("--predictive", action="store_true", help="estimate hidden work during planning")
     ap.add_argument("--horizon", type=int, default=1000, help="time at which the simulation stops")
     ap.add_argument("--service-time", type=int, nargs="+", default=[0],
@@ -96,7 +91,7 @@ def main():
                for alpha in (args.alpha if issubclass(IDLE_POLICIES[idle], PseudoDepot) else [None])]
     os.makedirs(args.out, exist_ok=True)
 
-    # Each scenario (seed, sensor count) runs in its own process; results come back in
+    # Each scenario (seed, high-level task count) runs in its own process; results come back in
     # scenario order, so run ids are the same whatever the number of jobs.
     scenarios = list(itertools.product(range(args.seed_start, args.seed_start + args.seeds), args.high))
     signature = collection_signature(args, configs)
@@ -178,12 +173,13 @@ def run_scenario(scenario, args, configs):
         res = run(inst, m=m, lam=lam, horizon=args.horizon, algorithm=algo, idle=policy,
                   service_time=service, predictive=getattr(args, "predictive", False))
         row = dict(seed=seed, algorithm=algo, idle=idle, alpha=alpha, lam=lam, robots=m, **params,
-                   objective=res.objective, mean_wait=res.mean_wait, energy=res.energy,
+                   objective=res.objective, total_completion_time=res.total_completion_time,
+                   mean_completion_time=res.mean_completion_time, fleet_travel=res.fleet_travel,
                    served=res.served, known=res.known, service_time=service, predictive=res.predictive,
-                   mean_start_wait=res.mean_start_wait, mission_end=res.mission_end,
+                   mean_service_start_time=res.mean_service_start_time, mission_end=res.mission_end,
                    makespan=res.makespan, plan_seconds=res.plan_seconds)
         robot_rows = [dict(robot=i, tour_length=n) for i, n in enumerate(res.tour_lengths, 1)]
-        task_rows = [dict(task=t.id, level=t.level, wait=finish,
+        task_rows = [dict(task=t.id, level=t.level, completion_time=finish,
                           start_time=res.started_at[t], revealed_at=res.revealed_at.get(t, 0),
                           service_duration=service if t.level == 'L' else 0,
                           robot=res.served_by[t]+1) for t, finish in res.done_at.items()]

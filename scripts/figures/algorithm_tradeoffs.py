@@ -1,7 +1,6 @@
 """Build the separate algorithm trade-off study from matched collector exports."""
 import hashlib
 import json
-from pathlib import Path
 
 import matplotlib
 matplotlib.use('Agg')
@@ -46,7 +45,7 @@ def load_study(output, *, include_p90=False):
             grid, task_counts = selection, known
         elif selection != grid or not known.equals(task_counts):
             raise ValueError(f'Scenario settings or task counts differ in {directory}')
-        columns = [*KEYS, 'mean_wait', 'energy']
+        columns = [*KEYS, 'mean_completion_time', 'fleet_travel']
         if include_p90:
             if 'p90_completion' not in runs or runs.p90_completion.isna().any():
                 raise ValueError(f'Missing p90 completion records in {directory}')
@@ -133,8 +132,8 @@ def draw(stats, algo, baseline, settings, output):
 def main():
     runs, settings = load_study(OUTPUT)
     stats = runs.groupby(['service_time', 'algorithm', 'idle', 'predictive', 'lam']).agg(
-        scenarios=('seed', 'size'), travel=('energy', 'mean'), completion=('mean_wait', 'mean'),
-        travel_sd=('energy', 'std'), completion_sd=('mean_wait', 'std')).reset_index()
+        scenarios=('seed', 'size'), travel=('fleet_travel', 'mean'), completion=('mean_completion_time', 'mean'),
+        travel_sd=('fleet_travel', 'std'), completion_sd=('mean_completion_time', 'std')).reset_index()
     if not stats.scenarios.eq(len(settings['seeds'])).all():
         raise ValueError('Incomplete matched scenarios')
     runs.to_csv(OUTPUT / 'matched_runs.csv', index=False)

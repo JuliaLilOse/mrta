@@ -27,16 +27,9 @@ def configuration_name(algorithm, idle):
 
 ALL_SERIES = [(a, i, configuration_name(a, i), ALGORITHM_COLORS[a], STYLES[i], MARKERS[a])
               for a in ALGORITHM_NAMES for i in POLICY_NAMES]
-SELECTED_PAIRS = [('greedy', 'home'), ('greedy_reassign', 'home'),
-                  ('greedy_reassign', 'pseudo_depot'), ('greedy_reassign', 'pseudo_depot_used'),
-                  ('greedy_ls', 'home'), ('greedy_ls', 'pseudo_depot')]
-SERIES = [next(s for s in ALL_SERIES if s[:2] == pair) for pair in SELECTED_PAIRS]
-
-MEAN_COMPLETION = 'Mean task completion time'
-TOTAL_TRAVEL = 'Total fleet tour length (moves)'
-PICKUP_RATE = 'Cross-robot pickup rate (%)'
 
 ROOT = Path(__file__).resolve().parents[2]
+BUDGET_FOLDER = 'budget_comparisons'
 
 
 def series_for(pairs):
@@ -87,16 +80,14 @@ def study_definition(study=None, out=None, robots=None, services=None, lambdas=N
     path = Path(study).resolve() if study else ROOT / 'studies/current.json'
     if path.is_dir():
         spec, base = {}, path
-        defaults = dict(runs='runs.csv', tasks='tasks.csv', robot_records='robots.csv',
-                        metadata='meta.json', output='analysis')
     else:
         spec = json.loads(path.read_text())
         allowed = set(Study.__dataclass_fields__)
         if set(spec) - allowed:
             raise ValueError(f'Unknown study settings: {sorted(set(spec)-allowed)}')
         base = path.parent
-        defaults = dict(runs='runs.csv', tasks='tasks.csv', robot_records='robots.csv',
-                        metadata='meta.json', output='analysis')
+    defaults = dict(runs='runs.csv', tasks='tasks.csv', robot_records='robots.csv',
+                    metadata='meta.json', output='analysis')
     values = dict(spec)
     for key, default in defaults.items():
         values[key] = (base / values.get(key, default)).resolve()
@@ -137,8 +128,16 @@ def study_definition(study=None, out=None, robots=None, services=None, lambdas=N
         result.budget_tradeoff_source = None
     sources = {result.runs, result.tasks, result.robot_records, result.metadata}
     outputs = {result.prepared / n for n in ['runs.csv','tasks.csv','robots.csv','meta.json']}
-    outputs |= {result.final / n for n in ['tradeoff_values.csv','tradeoff_budget_rankings.csv','boxplot_values.csv',
-                                         'collaboration_values.csv','manifest.json','README.md']}
+    outputs |= {result.final / n for n in [
+        'boxplot_values.csv', 'collaboration_values.csv', 'ranked_robot_travel_values.csv',
+        'ranked_robot_task_values.csv', 'task_bar_collaboration_values.csv',
+        'service_comparison_metrics.csv', 'paired_service_changes.csv', 'paired_service_summary.csv',
+        'manifest.json', 'README.md']}
+    if result.budget_tradeoff_source is None:
+        outputs.add(result.final / 'tradeoff_values.csv')
+    else:
+        outputs |= {result.final / BUDGET_FOLDER / n for n in
+                    ['tradeoff_values.csv', 'tradeoff_budget_rankings.csv', 'tradeoff_budget_rankings.md']}
     if sources & outputs:
         raise ValueError('Output paths overlap source records; choose another --out directory')
     return result

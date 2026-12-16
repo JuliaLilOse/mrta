@@ -44,8 +44,8 @@ def draw_budget_panel(top, bottom, service, rankings, defaults, samples, seeds):
         bottom.hlines(budget, center-.70, center+.70, color='#303841', linewidth=1.55, zorder=2)
         for (_, row), offset in zip(group.iterrows(), (-.49, .155)):
             x = center + offset
-            elements = draw_box(top, row, samples, 'mean_wait', x, row['rank'], seeds)
-            draw_box(bottom, row, samples, 'energy', x, row['rank'], seeds)
+            elements = draw_box(top, row, samples, 'mean_completion_time', x, row['rank'], seeds)
+            draw_box(bottom, row, samples, 'fleet_travel', x, row['rank'], seeds)
             policy = {'home': '', 'pseudo_depot': 'D', 'pseudo_depot_used': 'U'}[row.idle]
             tags = ' '.join(filter(None, ('P' if row.predictive else '', policy)))
             if not tags:
@@ -53,8 +53,8 @@ def draw_budget_panel(top, bottom, service, rankings, defaults, samples, seeds):
             eligible = defaults[defaults.algorithm.eq(row.algorithm) & defaults.travel.le(budget)]
             if not eligible.empty:
                 baseline = eligible.sort_values(['completion', 'travel']).iloc[0]
-                draw_box(top, baseline, samples, 'mean_wait', x+.275, 0, seeds)
-                draw_box(bottom, baseline, samples, 'energy', x+.275, 0, seeds)
+                draw_box(top, baseline, samples, 'mean_completion_time', x+.275, 0, seeds)
+                draw_box(bottom, baseline, samples, 'fleet_travel', x+.275, 0, seeds)
             height = max(max(whisker.get_ydata()) for whisker in elements['whiskers'])
             top.annotate(tags, (x, height), xytext=(0, 5), textcoords='offset points',
                          ha='center', va='bottom', fontsize=9, fontweight='bold',

@@ -1,4 +1,4 @@
-"""Algorithms for steps 1a and 3a of the method, one per file.
+"""Algorithms for initial tour construction and replanning upon task discovery.
 
 To add an algorithm, create a file here with a subclass of Algorithm that
 implements initial() and update() and sets `name`, then add it to ALGORITHMS.

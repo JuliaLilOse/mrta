@@ -33,9 +33,9 @@ def summarize_runs(source, study_settings=None):
     configurations = ['algorithm', 'idle', 'predictive']
     points = runs[runs.service_time.isin(services)].groupby(
         ['service_time', *configurations, 'lam'], as_index=False).agg(
-        n=('seed', 'size'), travel=('energy', 'mean'), completion=('mean_wait', 'mean'),
-        p90_completion=('p90_completion', 'mean'), travel_sd=('energy', 'std'),
-        completion_sd=('mean_wait', 'std'))
+        n=('seed', 'size'), travel=('fleet_travel', 'mean'), completion=('mean_completion_time', 'mean'),
+        p90_completion=('p90_completion', 'mean'), travel_sd=('fleet_travel', 'std'),
+        completion_sd=('mean_completion_time', 'std'))
     if not points.n.eq(len(settings['seeds'])).all():
         raise ValueError('Travel-budget sweep has incomplete matched scenarios')
     return runs, points, {**settings, 'configuration_count': len(points[configurations].drop_duplicates())}

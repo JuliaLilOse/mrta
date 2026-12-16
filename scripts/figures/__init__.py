@@ -1,1 +1,1 @@
-"""One plotting workflow for the four current results."""
+"""Plotting tools for the main and supplementary figures."""

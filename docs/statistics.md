@@ -1,60 +1,76 @@
-# Recorded data and statistics
+# Performance Metrics and Statistical Analysis
 
-[Back to the README](../README.md) · [Model](model.md) · [Experiments](experiments.md)
+[README](../README.md) · [Model](model.md) · [Experiments](experiments.md)
 
-## Saved records
+## Mission performance
 
-| File | One row represents |
-| --- | --- |
-| `runs.csv` | A mission: settings, completion summaries, fleet travel, objective and coverage |
-| `tasks.csv` | A completed task: level, robot, completion/service times, parent and discoverer |
-| `robots.csv` | A robot, including unused robots: travel and task/pickup counts |
-| `meta.json` | Experiment settings, command and code provenance |
+The [planning objective](model.md#objective) uses the **sum** of task
+completion times. The trade-off figures use the **mean** to account for
+differences in the number of tasks discovered across scenarios.
 
-Saved names retain their original IDs: `energy` means fleet travel, `tour_length`
-means robot travel, `wait` means completion time from mission start, and
-`collaboration` means cross-robot pickup rate. `H` and `L` mean high- and low-level.
-Older records may contain fewer fields. Missing detailed coverage is unavailable,
-not zero.
+- **Mean task completion time** averages $C(t,\Pi)$ over all high-level and
+  low-level tasks. Each time starts at departure and includes any service.
+- **90th percentile completion time (P90)** estimates when the fleet has
+  completed 90% of its tasks. We use linear interpolation between sorted
+  completion times.
+- **Fleet travel** is the sum of $\ell(\pi_i)$ across all robots. It counts
+  grid moves, including repositioning while idle and returning to the depot.
+- **Mission duration** runs from departure until all tasks are complete and
+  all robots are back at the depot.
 
-## Metrics
+## Collaboration
 
-| Statistic | Definition |
-| --- | --- |
-| Mean task completion time (`mean_wait`) | Average completion time from **mission start**, including movement time and service. This is not the delay from task discovery. |
-| Mean service start time (`mean_start_wait`) | Average time from mission start until task service begins. |
-| P90 / maximum completion (`p90_completion`, `max_completion`) | The 90th percentile and maximum across all high- and low-level task completions within a complete mission. P90 uses linear interpolation. |
-| Total tour length (`energy`) | Fleet movement, including idle repositioning and depot return; the sum of per-robot tour lengths. Waiting and service add no movement cost. |
-| Last task completion (`makespan`) | Time the last served task finishes, before any remaining depot return. |
-| Mission end (`mission_end`) | Simulation stop time; final depot return time for normally completed missions. |
-| Task coverage (`served`, `known`, `metrics_complete`) | Completed and revealed task counts, plus a check that the full generated task set was completed. |
-| Shared-cluster rate (`shared_cluster_rate`) | Fraction of clusters containing at least two low-level tasks whose low-level tasks were completed by at least two robots. No eligible clusters gives an undefined rate. |
-| Planning runtime (`plan_seconds`) | Wall-clock time spent computing the initial plan and subsequent updates; separate from simulated mission time. |
-| Objective (`objective`) | `J = (1 - lambda) * summed completion times + lambda * total tour length`. The planners seek improvements in this score; global optimality is not guaranteed. |
+- **Shared-cluster rate** considers clusters with at least two low-level
+  tasks. It measures the fraction served by two or more robots.
+- **Cross-robot pickup rate** is the percentage of all low-level tasks
+  completed by a robot other than the one that discovered them.
 
-Analysis calculates the following additional statistics from the records:
+If one robot discovers a cluster and another robot completes all four tasks
+in it, that counts as four pickups and zero shared clusters. A rate is
+undefined when its denominator is zero.
 
-- **Cross-robot pickup rate:** completed low-level tasks served by a robot other
-  than their discoverer, divided by all completed low-level tasks. This differs
-  from the shared-cluster rate above.
-- **Scenario summaries:** means, medians, quartiles and paired changes across
-  matching seeds, separately for each configuration and parameter setting.
+## Comparing scenarios
 
+For each configuration, service time and $\lambda$, we compute each metric
+per mission and then average across the 30 matched scenarios. Each scenario
+has equal weight. The reported P90 is the mean of 30 mission-level percentiles.
 
-The study uses complete missions. For horizon-stopped runs,
-unserved **known** tasks are charged completion time equal to the horizon and
-tour length includes a shortest return to the depot that may not have been executed.
-Completion percentiles and cluster-sharing rates are left undefined for
-incomplete task sets.
+Paired comparisons match runs by scenario seed. For example, we measure
+the effect of prediction by computing the difference (on minus off) for
+each seed with all other settings fixed, then averaging those differences.
 
-## Reading the current figures
+### Paired comparisons
 
-Each point summarizes one λ setting across matched seeds. Its coordinates are
-mean fleet travel and mean task completion time, with each scenario weighted
-equally. Whiskers show ±1 standard deviation across scenarios. Squares mark the
-least travel on each curve and circles mark the fastest completion. Service-time
-columns use different axis scales.
+The [research summaries](experiments.md#research-summaries) compare each
+configuration with Greedy using Home. For staging, they also compare each
+pseudo-depot policy with Home for the same algorithm. For Greedy these
+baselines coincide, so the comparison appears once.
 
-Solid and dashed lines in the nine-panel figure show prediction off and on,
-respectively. Every curve in the five-algorithm figure uses Home and prediction
-off. The lines connect the tested λ settings in order.
+For each seed, the percentage change is
+
+$$
+100\,\frac{\text{target}-\text{baseline}}{\text{baseline}}.
+$$
+
+Negative values mean less travel or shorter times. We average these changes
+across seeds with positive baselines. Service-time comparisons use the
+original units and subtract the result at the lowest service time.
+In both comparisons, changes in shared-cluster rate use percentage points.
+
+The `scenarios` column counts matched scenarios and `n` counts valid
+observations or changes. The 95% confidence intervals for each mean use
+5,000 bootstrap samples of scenarios. Quartiles describe variation across
+scenarios. Win counts use strict comparisons of mean completion time and
+fleet travel. They repeat on each metric row for the same comparison.
+
+## Reading the trade-off figures
+
+Each point shows mean fleet travel on the horizontal axis and mean task
+completion time on a logarithmic vertical axis. Whiskers show one sample
+standard deviation in each direction across scenarios. Axis ranges vary
+by service time.
+
+Lines connect the tested $\lambda$ values in order. On each curve, a square
+marks the lowest mean travel and a circle marks the lowest mean completion
+time. In the nine-panel figure, solid lines show prediction off and dashed
+lines show prediction on.

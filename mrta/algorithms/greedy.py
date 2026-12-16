@@ -3,11 +3,10 @@ from .base import Algorithm
 
 
 class Greedy(Algorithm):
-    """Greedy cheapest insertion: repeatedly place the (task, robot, position)
-    that increases J the least. A task can go anywhere in a tour, not just at
-    the end, but once placed it is never moved.
+    """Greedy uses GreedyInsert to place the high-level tasks T_H in empty tours.
 
-    On a reveal the current tours are kept and only the new tasks are inserted.
+    Upon discovery, it inserts only the newly revealed low-level tasks into
+    the remaining tours. Existing tasks keep their robot and relative order.
     """
     name = "greedy"
 
@@ -18,7 +17,11 @@ class Greedy(Algorithm):
         return self.insert_all(positions, step, tours, revealed)
 
     def insert_all(self, positions, step, tours: Tours, tasks) -> Tours:
-        """Repeatedly insert the task whose best insertion is cheapest. Returns new tours."""
+        """Apply GreedyInsert to a copy of the tours.
+
+        At each iteration, compare all unassigned tasks, robots i and feasible
+        positions in π_i. Select the insertion that increases J(Π) the least.
+        """
         tours = [list(tour) for tour in tours]
         remaining = list(tasks)
         if not remaining:
@@ -31,7 +34,7 @@ class Greedy(Algorithm):
                     for task in remaining}
 
         # Only the tour that receives an insertion changes its candidate costs.
-        # Task order, then robot order, then slot order still resolve ties.
+        # Break ties by input task order, then robot index, then insertion position.
         costs = [evaluate(robot) for robot in range(len(tours))]
         while remaining:
             task = min(remaining, key=lambda task: min(cost[task][0] for cost in costs))
@@ -44,12 +47,13 @@ class Greedy(Algorithm):
         return tours
 
     def _best_slot(self, position, step, tour, context, task):
+        # No insertion may precede a task already in service.
         slots = range(self.objective.locked_prefix(tour), len(tour) + 1)
         return min((self.objective.insertion_delta(position, step, tour, context, task, slot), slot)
                    for slot in slots)
 
     def best_insertion(self, positions, step, tours: Tours, arrs, task):
-        """(delta, robot, index) of the cheapest place to insert task."""
+        """Return (ΔJ, robot, index) for the cheapest feasible insertion of one task."""
         best = None
         for robot, (position, tour, context) in enumerate(zip(positions, tours, arrs)):
             delta, slot = self._best_slot(position, step, tour, context, task)

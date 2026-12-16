@@ -10,14 +10,16 @@ from matplotlib.lines import Line2D
 import numpy as np
 import pandas as pd
 
+from scripts.data.prepare import normalize_run_columns
 from scripts.figures.algorithm_tradeoffs import OUTPUT, REFERENCES
 from scripts.data.study_config import ALGORITHM_COLORS, ALGORITHM_NAMES, KEYS, POLICY_NAMES, STYLES
 
-METRICS = {'energy': 'Fleet travel (moves)', 'mean_wait': 'Mean completion time'}
+METRICS = {'fleet_travel': 'Fleet travel (moves)', 'mean_completion_time': 'Mean completion time'}
 SETTINGS = ['algorithm', 'idle', 'service_time', 'lam']
 
 
 def paired_estimates(runs, seeds):
+    runs = normalize_run_columns(runs)
     online = runs[runs.algorithm.isin(REFERENCES)]
     if online.duplicated([*KEYS, 'predictive']).any():
         raise ValueError('Duplicate scenario runs')

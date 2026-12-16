@@ -14,7 +14,6 @@ from mrta import make_instance, run, IDLE_POLICIES
 from scripts.data.study_config import (ALL_SERIES, KEYS, OFFLINE_BASELINE, ROOT, add_study_arguments,
                                       study_definition, study_from_args, series_for)
 
-OUT = ROOT / 'results/prepared'  # Default output; retained for recovery helpers.
 SCENARIO_KEYS = ['width', 'height', 'n_high', 'reveal_prob', 'max_cluster_size', 'cluster_radius']
 
 
@@ -29,8 +28,20 @@ def source_metadata(study):
     return json.loads(study.metadata.read_text()) if study.metadata.exists() else {}
 
 
+def normalize_run_columns(raw):
+    """Read run CSVs from earlier experiments without rewriting the source files."""
+    previous = {
+        'energy': 'fleet_travel',
+        'mean_wait': 'mean_completion_time',
+        'total_wait': 'total_completion_time',
+        'mean_start_wait': 'mean_service_start_time',
+    }
+    return raw.rename(columns={old: new for old, new in previous.items() if new not in raw})
+
+
 def choose_runs(raw, study, meta):
-    required = set(KEYS + ['known','served','mean_wait','energy','mission_end','n_high'])
+    raw = normalize_run_columns(raw)
+    required = set(KEYS + ['known','served','mean_completion_time','fleet_travel','mission_end','n_high'])
     if required - set(raw):
         raise ValueError(f'Run table is missing fields: {sorted(required-set(raw))}')
     args = meta.get('args', {})
@@ -84,8 +95,8 @@ def choose_runs(raw, study, meta):
             raise ValueError(f'No {key} selected')
     if not all(isinstance(s,int) and s >= 0 for s in study.services) or not all(0 <= l <= 1 for l in study.lambdas):
         raise ValueError('Invalid service durations or lambda values')
-    if 'total_wait' not in runs:
-        runs['total_wait'] = (runs.mean_wait * runs.known).round()
+    if 'total_completion_time' not in runs:
+        runs['total_completion_time'] = (runs.mean_completion_time * runs.known).round()
     if 'alpha' not in runs:
         runs['alpha'] = np.nan
     validate_run_settings(runs, study)
@@ -103,14 +114,15 @@ def validate_run_settings(runs, study):
     actual = pd.MultiIndex.from_frame(runs[KEYS])
     if not actual.is_unique or len(actual)!=len(expected) or len(expected.difference(actual)):
         raise ValueError('Incomplete or duplicate settings/seed grid. Select one fleet, alpha and scenario parameter set; do not pool settings.')
-    if (not np.isfinite(runs[['energy','mean_wait','total_wait','mission_end','known']]).all().all()
+    outcomes = ['fleet_travel', 'mean_completion_time', 'total_completion_time', 'mission_end']
+    if (not np.isfinite(runs[[*outcomes, 'known']]).all().all()
             or not runs.served.eq(runs.known).all() or not runs.mission_end.lt(study.horizon).all()
-            or not runs[['energy','mean_wait','total_wait','mission_end']].ge(0).all().all()
+            or not runs[outcomes].ge(0).all().all()
             or not runs.known.gt(0).all()):
         raise ValueError('All source missions must finish before the study horizon with finite outcomes')
     if 'metrics_complete' in runs and not runs.metrics_complete.eq(True).all():
         raise ValueError('Study contains incomplete task sets')
-    if not np.allclose(runs.mean_wait*runs.known, runs.total_wait):
+    if not np.allclose(runs.mean_completion_time*runs.known, runs.total_completion_time):
         raise ValueError('Mean and summed completion times disagree')
     for key in SCENARIO_KEYS:
         if key in runs and runs[key].dropna().nunique() > 1:
@@ -149,9 +161,11 @@ def filter_details(frame, runs, pairs):
 
 def normalize_records(task_source, robot_source, raw_runs, runs, study):
     tasks = filter_details(attach_keys(task_source,raw_runs,runs),runs,study.detailed_configurations)
-    if 'completion' not in tasks and 'wait' in tasks:
-        tasks = tasks.rename(columns={'wait':'completion'})
-    needed = set(['task','level','robot','completion','cluster_id','discovered_by'])
+    if 'completion_time' not in tasks:
+        # Older task exports used 'wait' in raw records and 'completion' after preparation.
+        previous = 'completion' if 'completion' in tasks else 'wait'
+        tasks = tasks.rename(columns={previous: 'completion_time'})
+    needed = set(['task','level','robot','completion_time','cluster_id','discovered_by'])
     if needed-set(tasks):
         raise ValueError(f'Task exports are missing {sorted(needed-set(tasks))}; use --recover for older records')
     robots = filter_details(attach_keys(robot_source,raw_runs,runs),runs,study.detailed_configurations)
@@ -184,7 +198,7 @@ def validate_records(runs, tasks, robots, detailed_pairs=None):
     target = select(runs, detailed_pairs).set_index(KEYS).sort_index()
     if tasks.duplicated(KEYS + ['task']).any() or robots.duplicated(KEYS + ['robot']).any():
         raise ValueError('Duplicate task or robot records')
-    if (tasks[['completion', 'robot']].isna().any().any() or not tasks.completion.ge(0).all()
+    if (tasks[['completion_time', 'robot']].isna().any().any() or not tasks.completion_time.ge(0).all()
             or not tasks.level.isin(['H', 'L']).all()
             or not tasks.robot.isin(range(1, fleet + 1)).all()):
         raise ValueError('Invalid task record')
@@ -196,7 +210,7 @@ def validate_records(runs, tasks, robots, detailed_pairs=None):
     origins = lows.merge(high, on=[*KEYS, 'cluster_id'], how='left', validate='many_to_one')
     if origins.actual_discoverer.isna().any() or not origins.discovered_by.eq(origins.actual_discoverer).all():
         raise ValueError('Low-level task discoverers disagree with their high-level task assignments')
-    task_totals = tasks.groupby(KEYS).completion.agg(['count', 'sum']).sort_index()
+    task_totals = tasks.groupby(KEYS).completion_time.agg(['count', 'sum']).sort_index()
     robot_totals = robots.groupby(KEYS).agg(n=('robot', 'size'), tour_length=('travel', 'sum')).sort_index()
     if (not task_totals.index.equals(target.index) or not robot_totals.index.equals(target.index)
             or not robot_totals.n.eq(fleet).all()
@@ -204,8 +218,8 @@ def validate_records(runs, tasks, robots, detailed_pairs=None):
             or robots[['solid', 'pickups', 'travel']].isna().any().any()
             or not robots[['solid', 'pickups', 'travel']].ge(0).all().all()
             or not task_totals['count'].eq(target.known).all()
-            or not task_totals['sum'].eq(target.total_wait).all()
-            or not robot_totals.tour_length.eq(target.energy).all()):
+            or not task_totals['sum'].eq(target.total_completion_time).all()
+            or not robot_totals.tour_length.eq(target.fleet_travel).all()):
         raise ValueError('Task/robot records do not reproduce accepted mission totals')
     counts = tasks.groupby(KEYS + ['robot']).size().rename('tasks')
     pickup_counts = lows[lows.robot.ne(lows.discovered_by)].groupby(KEYS + ['robot']).size()
@@ -221,8 +235,7 @@ def validate_records(runs, tasks, robots, detailed_pairs=None):
 
 
 def recover_seed(job):
-    seed, rows, fingerprint = job[:3]
-    output, scenario, horizon = job[3:] if len(job)>3 else (OUT, {}, 10000)
+    seed, rows, fingerprint, output, scenario, horizon = job
     output = Path(output)
     path = output/'checkpoints'/f'seed_{seed:02d}.json'
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -246,12 +259,12 @@ def recover_seed(job):
         result = run(instance,m=int(row['robots']),algorithm=row['algorithm'],idle=policy,lam=row['lam'],
                      service_time=int(row['service_time']),horizon=horizon,
                      predictive=row.get('predictive', False))
-        if (result.energy!=row['energy'] or result.total_wait!=row['total_wait']
+        if (result.fleet_travel!=row['fleet_travel'] or result.total_completion_time!=row['total_completion_time']
                 or result.mission_end!=row['mission_end'] or result.served!=row['known']):
             raise ValueError('Recovered mission differs from accepted outcomes')
         key = {k:row[k] for k in KEYS}
         parents = {t.id:h.id for h in instance.high_tasks for t in h.cluster}
-        tasks = [dict(**key,task=t.id,level=t.level,completion=at,robot=result.served_by[t]+1,
+        tasks = [dict(**key,task=t.id,level=t.level,completion_time=at,robot=result.served_by[t]+1,
                       cluster_id=parents.get(t.id),discovered_by=result.discovered_by[t]+1 if t.level=='L' else None)
                  for t,at in result.done_at.items()]
         robots=[]
@@ -372,7 +385,7 @@ def prepare(recover=False,jobs=4,study=None):
 
 
 def load(prepared=None,with_metadata=False):
-    prepared=Path(prepared) if prepared is not None else OUT
+    prepared=Path(prepared) if prepared is not None else study_definition().prepared
     meta=json.loads((prepared/'meta.json').read_text())
     if meta.get('schema_version')!=2 or meta.get('preparation_sha256')!=hashlib.sha256(Path(__file__).read_bytes()).hexdigest():
         raise ValueError('Preparation code changed; run preparation again')

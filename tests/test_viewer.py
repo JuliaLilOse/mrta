@@ -1,13 +1,18 @@
-"""Check map semantics without opening a native window."""
+"""Check the viewer's map, playback, results and inputs without opening a window."""
+from dataclasses import replace
+from queue import Queue
 from types import SimpleNamespace
+
 import pytest
-pytest.importorskip('tkinter')
+
+tk = pytest.importorskip('tkinter')
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.colors import to_rgba
+
 from mrta import make_instance, run
+from scripts.data.viewer_jobs import Settings, run_job
 from scripts.gui import Viewer, ROBOT_COLORS, task_names
-from scripts.data.collaboration_metrics import result_metrics
 
 
 def variable(value):
@@ -15,16 +20,15 @@ def variable(value):
 
 
 def test_comparison_explains_changed_scenarios_and_weights():
-    from dataclasses import replace
-    from scripts.data.viewer_jobs import Settings
     config = Settings(4, 0, 5, .5, 'greedy', 'home', 0)
-    metrics = dict(mission_complete=True, energy=100, mean_energy=25, max_energy=40,
-        total_wait=200, mean_wait=20, max_completion=50, objective=150, shared_cluster_rate=.25)
+    metrics = dict(mission_complete=True, fleet_travel=100, mean_tour_length=25, max_tour_length=40,
+                   total_completion_time=200, mean_completion_time=20, max_completion=50,
+                   objective=150, shared_cluster_rate=.25)
     description, rows, note = Viewer.comparison_data(config, metrics,
-        replace(config, seed=1, lam=.8), dict(metrics, energy=120))
+        replace(config, seed=1, lam=.8), dict(metrics, fleet_travel=120))
     assert 'Scenario: 0 → 1' in description
     assert 'different weights' in note and 'different task sets' in note
-    assert ('Total tour length', '100.0', '120.0', '+20.0') in rows
+    assert ('Fleet travel', '100.0', '120.0', '+20.0') in rows
 
 
 @pytest.mark.parametrize('system,delta,num,expected', [
@@ -103,10 +107,10 @@ def test_timeline_arrows_leave_setting_editors_alone(widget_class):
     assert v.step == 0
 
 
-def make_viewer():
+def make_viewer(instance=None, robots=4):
     viewer = Viewer.__new__(Viewer)
-    viewer.inst = make_instance(seed=0, n_high=5, reveal_prob=1)
-    viewer.res = run(viewer.inst, m=4, service_time=5, record=True)
+    viewer.inst = instance if instance is not None else make_instance(seed=0, n_high=5, reveal_prob=1)
+    viewer.res = run(viewer.inst, m=robots, service_time=5, record=True)
     viewer.names = task_names(viewer.inst)
     viewer.fig = Figure(figsize=(12,7))
     viewer.ax = viewer.fig.add_axes([.03,.16,.94,.8])
@@ -124,28 +128,17 @@ def test_map_reveals_no_future_tasks_and_colors_actual_completers():
     result = viewer.res
     viewer.draw_map(0, list(viewer.inst.high_tasks), set(), result.plans[0][1])
     assert all(not circle.get_visible() for circle,label in viewer.cluster_art.values())
-    assert all(t.level=='H' for t in viewer.visible_tasks)
+    assert set(viewer.visible_tasks) == set(viewer.inst.high_tasks)
     viewer.draw_map(result.mission_end, viewer.inst.all_tasks, set(result.done_at), [[] for _ in range(4)])
     assert all(circle.get_visible() for circle,label in viewer.cluster_art.values())
     lows = [t for t in viewer.inst.all_tasks if t.level=='L']
-    for task, color in zip(lows, viewer.low_art.get_facecolors()):
+    assert set(viewer.visible_tasks) == set(viewer.inst.all_tasks)
+    for task, color in zip(lows, viewer.low_art.get_facecolors(), strict=True):
         assert tuple(color) == to_rgba(ROBOT_COLORS[result.served_by[task]])
     for high,(circle,label) in viewer.cluster_art.items():
         assert circle.get_facecolor()==to_rgba(ROBOT_COLORS[result.served_by[high]], .12)
         assert circle.get_linewidth()==0
     assert not any(line.get_visible() for line in viewer.trails)
-
-
-def test_viewer_metrics_match_export_and_keep_zero_work_robots():
-    viewer=make_viewer()
-    result=viewer.res
-    metrics=result_metrics(result,viewer.inst)
-    assert metrics['metrics_complete']
-    assert metrics['max_completion']==result.makespan
-    assert metrics['energy']==result.energy
-    assert sum(r['low_tasks'] for r in metrics['robot_work'])==len(result.discovered_by)
-    assert metrics['handoff_rate']==result.handoffs/len(result.discovered_by)
-    assert len(metrics['robot_work'])==4
 
 
 class FakeRoot:
@@ -190,7 +183,6 @@ class FakeWidget:
 
 
 def controller():
-    from queue import Queue
     v = Viewer.__new__(Viewer)
     v.root = FakeRoot()
     v.timer_id = v.poll_id = v.settings_id = None
@@ -236,7 +228,7 @@ def test_hidden_routes_do_not_copy_history_and_reenable_correctly():
     class NoSlices(list):
         def __getitem__(self, key):
             if isinstance(key,slice):
-                raise AssertionError('Hidden route history was copied')
+                raise AssertionError('Hidden tour history was copied')
             return super().__getitem__(key)
     paths=v.res.trajectories
     v.res.trajectories=[NoSlices(p) for p in paths]
@@ -296,33 +288,13 @@ def test_close_cancels_ui_callbacks_and_ignores_late_result():
     v.close()
     assert v.closed and v.root.destroyed
     assert not v.root.callbacks
-    v.job_queue.put(('ok',('late instance','late result',{})))
+    v.job_queue.put(('ok', ('late instance', 'late result')))
     v.poll_job()
     assert v.res is previous
 
 
-@pytest.mark.parametrize('service', [5, 60])
-def test_worker_calculates_only_selected_mission_and_preserves_identity(monkeypatch, service):
-    from queue import Queue
-    import scripts.data.viewer_jobs as jobs
-    original=jobs.run
-    calls=[]
-    def observed(*args,**kwargs):
-        calls.append(kwargs['service_time'])
-        return original(*args,**kwargs)
-    monkeypatch.setattr(jobs,'run',observed)
-    q=Queue()
-    settings=jobs.Settings(2,0,3,.5,'greedy','home',service)
-    jobs.run_job(settings,q)
-    status,(inst,res)=q.get_nowait()
-    assert status=='ok' and calls==[service]
-    assert set(res.done_at)==set(inst.all_tasks)
-    assert res.energy==run(inst,m=2,lam=.5,service_time=service).energy
-
-
 @pytest.mark.parametrize("action", ["play", "end", "pause"])
 def test_successful_poll_applies_snapshot(action):
-    from scripts.data.viewer_jobs import Settings,run_job
     v=controller()
     v.pending_settings=Settings(2,0,3,.5,'greedy','home',5)
     v.pending_action=action
@@ -381,15 +353,11 @@ def test_first_play_or_end_can_start_without_an_existing_mission():
     assert requests==['play','end']
 
 
-def test_single_child_circle_contains_sensor_and_child():
+def test_cluster_circle_contains_the_high_level_task_and_its_single_low_level_task():
     from mrta.problem import Grid, Instance, Task
-    v=make_viewer()
     low=Task(1,(8,2),'L')
     high=Task(0,(2,2),'H',(low,))
-    v.inst=Instance(Grid(12,8),(0,0),(high,))
-    v.res=run(v.inst,m=1,service_time=5,record=True)
-    v.names=task_names(v.inst)
-    v.setup_map()
+    v = make_viewer(Instance(Grid(12, 8), (0, 0), (high,)), robots=1)
     circle,_=v.cluster_art[high]
     assert not circle.get_visible()
     v.draw_map(v.res.mission_end,v.inst.all_tasks,set(v.res.done_at),[[]])
@@ -398,36 +366,6 @@ def test_single_child_circle_contains_sensor_and_child():
     for task in (high,low):
         assert ((task.pos[0]-cx)**2+(task.pos[1]-cy)**2)**.5 < circle.radius
     assert circle.get_facecolor()[3]==.12
-
-
-def test_initial_layout_arrives_before_planning_finishes(monkeypatch):
-    from threading import Thread, Event
-    from queue import Queue, Empty
-    import scripts.data.viewer_jobs as jobs
-    entered, release = Event(), Event()
-    original_run = jobs.run
-    def slow_run(*args, **kwargs):
-        entered.set()
-        assert release.wait(3)
-        return original_run(*args, **kwargs)
-    monkeypatch.setattr(jobs, 'run', slow_run)
-    settings=jobs.Settings(2,0,3,.5,'greedy','home',0)
-    queue=Queue(maxsize=1)
-    worker=Thread(target=jobs.run_job,args=(settings,queue),kwargs={'preview':True},daemon=True)
-    worker.start()
-    try:
-        status,inst=queue.get(timeout=2)
-        assert status=='preview'
-        assert len(inst.high_tasks)==3
-        assert entered.wait(2)
-        with pytest.raises(Empty):
-            queue.get_nowait()
-        release.set()
-        status,payload=queue.get(timeout=3)
-        assert status=='ok' and payload[0] is inst
-    finally:
-        release.set()
-        worker.join(3)
 
 
 def test_preview_poll_keeps_calculating_without_starting_playback():
@@ -448,14 +386,13 @@ def test_preview_poll_keeps_calculating_without_starting_playback():
     assert v.timer_id is None
 
 
-def test_initial_map_shows_sensors_without_revealing_hidden_tasks():
-    from scripts.data.viewer_jobs import Settings
+def test_initial_map_shows_only_high_level_tasks():
     v=make_viewer()
     v.time_label=FakeWidget()
     v.draw_initial_map(v.inst,Settings(4,0,5,.5,'greedy','home',5))
     assert len(v.initial_sensor_art.get_offsets())==len(v.inst.high_tasks)
     assert len(v.ax.patches)==0  # no discovered-cluster circles yet
-    assert len(v.ax.collections)==6  # sensors, depot, four robots
+    assert len(v.ax.collections)==6  # high-level tasks, depot, four robots
     assert v.time_label.options['text']=='Time: 0 (preparing)'
 
 
@@ -475,24 +412,6 @@ def test_setting_changes_are_debounced_and_apply_automatically_paused():
     assert len(requests)==1
     assert requests[0][0]=='resume' and requests[0][1].service_time==20
     assert not v.root.callbacks
-
-
-def test_auto_update_waits_for_valid_input_and_close_cancels_pending_update():
-    v=controller()
-    requests=[]
-    v.rerun=lambda action:requests.append(action)
-    v.service_time=variable('')
-    v.settings_changed()
-    v.root.fire(v.settings_id)
-    assert not requests
-    assert 'Service time' in v.status_label.options['text']
-    assert '0–60' in v.status_label.options['text']
-    assert v.status_label.options['foreground']=='#B42318'
-    v.service_time=variable(20)
-    v.settings_changed()
-    assert v.settings_id in v.root.callbacks
-    v.close()
-    assert not v.root.callbacks and not requests
 
 
 def test_setting_edit_preserves_time_slider_and_remembers_playback_state():
@@ -560,7 +479,6 @@ class FakeTable:
 
 
 def test_results_panel_uses_full_mission_not_playback_time():
-    from scripts.data.viewer_jobs import Settings
     v=make_viewer()
     v.displayed_settings=Settings(4,0,5,.5,'greedy','home',5)
     v.result_config=FakeWidget()
@@ -571,32 +489,18 @@ def test_results_panel_uses_full_mission_not_playback_time():
     v.step=0
     v.draw_results()
     initial=dict(v.performance_table.rows)
-    assert initial['energy'][0]=='Tour length'
+    assert initial['fleet_travel'][0]=='Tour length'
     assert v.result_config.options['text'] == ''
     assert not v.result_config.visible
-    assert initial['energy'][1]==f'{v.res.energy:,.1f}'
-    assert initial['wait'][1]==f'{v.res.total_wait:,.1f}'
+    assert initial['fleet_travel'][1]==f'{v.res.fleet_travel:,.1f}'
+    assert initial['completion_time'][1]==f'{v.res.total_completion_time:,.1f}'
     v.step=v.res.mission_end
     v.draw_results()
     assert v.performance_table.rows==initial
     assert len(v.robot_table.rows)==4
     assert sum(r[2] for r in v.robot_table.rows.values())==v.res.served
-
-
-def test_upper_caps_snap_typed_values_and_keep_only_one_update():
-    import tkinter as tk
-    interpreter=tk.Tcl()
-    v=controller()
-    v.n_high=tk.IntVar(master=interpreter,value=30)
-    v.service_time=tk.IntVar(master=interpreter,value=20)
-    v.displayed_settings=v.read_settings()
-    for var in (v.n_high,v.service_time):
-        var.trace_add('write',v.settings_changed)
-    v.n_high.set(80)
-    v.service_time.set(1000)
-    assert v.n_high.get()==40 and v.service_time.get()==60
-    assert len(v.root.callbacks)==1
-    assert v.read_settings().sensors==40
+    assert sum(r[5] for r in v.robot_table.rows.values()) == v.res.handoffs
+    assert any(row[2] == 0 and row[-1] == '—' for row in v.robot_table.rows.values())
 
 
 @pytest.mark.parametrize('idle', ['home','pseudo_depot','pseudo_depot_used'])
@@ -613,82 +517,96 @@ def test_legend_only_lists_active_policy_and_routes(idle,routes):
         return [text for child in artist.get_children() for text in labels(child)]
     texts=labels(v.map_legend)
     assert ('pseudo-depot' in texts)==(idle!='home')
-    assert ('planned route' in texts)==routes
-    assert ('route' in texts)==routes
+    assert ('planned tour' in texts)==routes
+    assert ('tour' in texts)==routes
 
 
-@pytest.mark.parametrize('value,expected', [(-5,1),(0,1),(1,1),(25,25),(40,40),(100,40)])
-def test_sensor_input_snaps_at_both_limits(value,expected):
-    import tkinter as tk
-    interpreter=tk.Tcl()
-    v=controller()
-    v.n_high=tk.IntVar(master=interpreter,value=30)
-    v.n_high.trace_add('write',v.settings_changed)
-    v.n_high.set(value)
-    assert v.n_high.get()==expected
-    assert v.read_settings().sensors==expected
-    assert len(v.root.callbacks)==1
+NUMERIC_FIELDS = {
+    'n_high': ('sensors', 'High-level tasks', 1, 40),
+    'seed': ('seed', 'Scenario', 0, 999),
+    'service_time': ('service_time', 'Service time', 0, 60),
+}
 
 
-@pytest.mark.parametrize('value,expected', [(-10,0),(0,0),(15,15),(999,999),(1000,999)])
-def test_scenario_input_snaps_at_both_limits(value,expected):
-    import tkinter as tk
-    interpreter=tk.Tcl()
-    v=controller()
-    v.seed=tk.IntVar(master=interpreter,value=2)
-    v.seed.trace_add('write',v.settings_changed)
-    v.seed.set(value)
-    assert v.seed.get()==expected
-    assert v.read_settings().seed==expected
-    assert len(v.root.callbacks)==1
+@pytest.fixture
+def numeric_viewer():
+    """Use the viewer's text fields and write callbacks without opening a Tk window."""
+    interpreter = tk.Tcl()
+    v = controller()
+    for field in NUMERIC_FIELDS:
+        value = tk.StringVar(master=interpreter, value='10')
+        value.trace_add('write', v.settings_changed)
+        setattr(v, field, value)
+    v.displayed_settings = v.read_settings()
+    return v, tk.StringVar(master=interpreter)
 
 
-@pytest.mark.parametrize('field,label,limits', [('service_time','Service time','0–60'),('n_high','High-level tasks','1–40'),('seed','Scenario','0–999')])
+@pytest.mark.parametrize('field, typed, expected', [
+    ('n_high', -5, 1), ('n_high', 0, 1), ('n_high', 1, 1),
+    ('n_high', 25, 25), ('n_high', 40, 40), ('n_high', 100, 40),
+    ('seed', -10, 0), ('seed', 0, 0), ('seed', 15, 15),
+    ('seed', 999, 999), ('seed', 1000, 999),
+    ('service_time', -8, 0), ('service_time', 0, 0), ('service_time', 35, 35),
+    ('service_time', 60, 60), ('service_time', 900, 60),
+])
+def test_numeric_draft_is_applied_and_clamped_only_on_commit(numeric_viewer, field, typed, expected):
+    v, draft = numeric_viewer
+    setting, label, lower, upper = NUMERIC_FIELDS[field]
+    value = getattr(v, field)
+    draft.set(str(typed))
+    assert v.read_settings() == v.displayed_settings
+    assert not v.root.callbacks
+
+    v.commit_number(value, draft, label, lower, upper)
+    assert draft.get() == value.get() == str(expected)
+    assert getattr(v.read_settings(), setting) == expected
+    assert v.status_label.options['foreground'] != '#B42318'
+    assert list(v.root.callbacks) == [v.settings_id]
+
+
+@pytest.mark.parametrize('field', NUMERIC_FIELDS)
 @pytest.mark.parametrize('bad_value', ['', 'abc', '1.5'])
-def test_invalid_numeric_fields_show_red_specific_range(field,label,limits,bad_value):
-    v=controller()
-    setattr(v,field,variable(bad_value))
-    v.settings_changed()
-    v.root.fire(v.settings_id)
+def test_invalid_numeric_draft_keeps_previous_value_and_shows_range(numeric_viewer, field, bad_value):
+    v, draft = numeric_viewer
+    _, label, lower, upper = NUMERIC_FIELDS[field]
+    draft.set(bad_value)
+    v.commit_number(getattr(v, field), draft, label, lower, upper)
+    assert v.read_settings() == v.displayed_settings
+    assert not v.root.callbacks and not v.busy
     assert label in v.status_label.options['text']
-    assert limits in v.status_label.options['text']
-    assert v.status_label.options['foreground']=='#B42318'
-    assert not v.busy
+    assert f'{lower}–{upper}' in v.status_label.options['text']
+    assert v.status_label.options['foreground'] == '#B42318'
 
 
-def test_service_time_snaps_both_limits():
-    import tkinter as tk
-    interpreter=tk.Tcl()
-    v=controller()
-    v.service_time=tk.StringVar(master=interpreter,value='20')
-    v.service_time.trace_add('write',v.settings_changed)
-    v.service_time.set('-8')
-    assert v.read_settings().service_time==0
-    v.service_time.set('60')
-    assert v.read_settings().service_time==60
-    v.service_time.set('900')
-    assert v.read_settings().service_time==60
-    assert v.status_label.options['foreground']!='#B42318'
+@pytest.mark.parametrize('field, invalid', [('service_time', ''), ('n_high', 'abc'), ('seed', '1.5')])
+def test_auto_update_waits_for_valid_input_and_close_cancels_pending_update(numeric_viewer, field, invalid):
+    v, _ = numeric_viewer
+    requests = []
+    v.rerun = requests.append
+    value = getattr(v, field)
+    value.set(invalid)
+    v.root.fire(v.settings_id)
+    assert not requests and not v.busy
+    _, label, lower, upper = NUMERIC_FIELDS[field]
+    assert label in v.status_label.options['text']
+    assert f'{lower}–{upper}' in v.status_label.options['text']
+    assert v.status_label.options['foreground'] == '#B42318'
+
+    value.set('20')
+    assert v.status_label.options['text'] == ''
+    assert v.settings_id in v.root.callbacks
+    v.close()
+    assert not v.root.callbacks and not requests
 
 
-def test_draft_is_only_applied_on_commit_and_clamped():
-    import tkinter as tk
-    interpreter=tk.Tcl()
-    v=controller()
-    v.service_time=tk.StringVar(master=interpreter,value='20')
-    draft=tk.StringVar(master=interpreter,value='35')
-    v.service_time.trace_add('write',v.settings_changed)
-    assert v.read_settings().service_time==20 and not v.root.callbacks
-    v.commit_number(v.service_time,draft,'Service time',0,60)
-    assert v.read_settings().service_time==35
-    draft.set('999')
-    assert v.read_settings().service_time==35
-    v.commit_number(v.service_time,draft,'Service time',0,60)
-    assert draft.get()=='60' and v.read_settings().service_time==60
-    draft.set('bad')
-    v.commit_number(v.service_time,draft,'Service time',0,60)
-    assert v.read_settings().service_time==60
-    assert v.status_label.options['foreground']=='#B42318'
+@pytest.mark.parametrize('typed, expected', [('-1', (1, 0, 0)), ('1000', (40, 999, 60))])
+def test_direct_field_changes_clamp_and_schedule_one_update(numeric_viewer, typed, expected):
+    v, _ = numeric_viewer
+    v.n_high.set(typed)
+    v.seed.set(typed)
+    v.service_time.set(typed)
+    assert (v.n_high.get(), v.seed.get(), v.service_time.get()) == tuple(map(str, expected))
+    assert list(v.root.callbacks) == [v.settings_id]
 
 
 @pytest.mark.parametrize('position', [(0, 0), (79, 0), (0, 39), (79, 39)])

@@ -28,8 +28,8 @@ class Prediction:
                        if pair_count else 0)
             travel = self.probability * first + (count - self.probability) * between
             # Hidden completions include each preceding leg and service interval.
-            wait_offset = count * (first + service_time) + pairs * (between + service_time)
-            self.work[task] = (count, travel, wait_offset)
+            completion_offset = count * (first + service_time) + pairs * (between + service_time)
+            self.work[task] = (count, travel, completion_offset)
 
     def _departure(self, task, goal: Cell) -> float:
         direct = self.grid.dist(task.pos, goal)

@@ -1,4 +1,4 @@
-"""Optional pseudo-depot trip diagnostics, including matched service durations.
+"""Optional pseudo-depot trip diagnostics across matched service times.
 
 python -m scripts.analysis.depot_usage --service-time 0 20 60 --horizon 10000
 Runs new simulations. Existing historical depot-usage data is not an input.
@@ -85,9 +85,10 @@ TRIP_FIELDS = ['robot','point','start_step','moves','reached','waiting_steps',
                'first_trip_unused_robot','side_unvisited','side_sensors','nearest_unvisited',
                'median_unvisited','end_step','duration','outcome','extra_moves','head_start']
 DIAGNOSTICS = ['trips','unused_trips','called_trips','unused_trips_pct','parked_robots',
-               'parked_never_called_pct','unused_from_never_used_robot_pct','unused_extra_moves','unused_extra_moves_pct_energy',
+               'parked_never_called_pct','unused_from_never_used_robot_pct','unused_extra_moves',
+               'unused_extra_moves_pct_fleet_travel',
                'called_head_start','mean_parking_duration','mean_waiting_steps',
-               'robots_used','mean_completion','mission_duration','energy']
+               'robots_used','mean_completion_time','mission_duration','fleet_travel']
 
 
 def run_seed(seed, args):
@@ -105,8 +106,8 @@ def run_seed(seed, args):
         policy.finish(positions,complete)
         key=dict(seed=seed,algorithm=algo,alpha=alpha,robots=m,lam=lam,service_time=service)
         missions.append(dict(key,complete=complete,served=result.served,total_tasks=len(inst.all_tasks),
-            energy=result.energy,mean_completion=result.mean_wait,mission_duration=result.mission_end,
-            robots_used=len(set(result.served_by.values()))))
+            fleet_travel=result.fleet_travel,mean_completion_time=result.mean_completion_time,
+            mission_duration=result.mission_end,robots_used=len(set(result.served_by.values()))))
         trips.extend(dict(key,**trip) for trip in policy.trips)
     return trips,missions
 
@@ -127,7 +128,8 @@ def summarize_trips(trips, missions):
             parked_robots=len(parked),parked_never_called_pct=100*parked.mean() if len(parked) else np.nan,
             unused_from_never_used_robot_pct=100*unused.first_trip_unused_robot.mean() if len(unused) else np.nan,
             unused_extra_moves=unused.extra_moves.sum(),
-            unused_extra_moves_pct_energy=100*unused.extra_moves.sum()/mission['energy'] if mission['energy'] else np.nan,
+            unused_extra_moves_pct_fleet_travel=(
+                100*unused.extra_moves.sum()/mission['fleet_travel'] if mission['fleet_travel'] else np.nan),
             called_head_start=called.head_start.mean(),mean_parking_duration=group.duration.mean(),
             mean_waiting_steps=group.waiting_steps.mean(),censored_trips=int(group.outcome.eq('censored').sum()))
         # Cut-off missions remain in raw exports but do not enter outcome comparisons.
@@ -165,7 +167,7 @@ def summarize_trips(trips, missions):
 def main():
     ap = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     ap.add_argument("--seeds", type=int, default=100, help="number of random scenarios")
-    ap.add_argument("--high", type=int, default=30, help="number of sensors (high-level tasks)")
+    ap.add_argument("--high", type=int, default=30, help="number of high-level tasks")
     ap.add_argument("--robots", type=int, nargs="+", default=[4, 8], help="number(s) of robots m")
     ap.add_argument("--lam", type=float, nargs="+", default=LAMBDAS, help="lambda value(s)")
     ap.add_argument("--algorithm", nargs="+", choices=list(ALGORITHMS), default=list(ALGORITHMS))

@@ -1,7 +1,6 @@
-"""Build the four results with one preparation and one plotting workflow.
+"""Build supplementary figures and CSV summaries from saved study records.
 
-python -m scripts.results
-Source records are preserved; no simulations are run by this command.
+Only --recover replays simulations to rebuild task and robot records.
 """
 import argparse
 from scripts.data.prepare import prepare

@@ -38,8 +38,8 @@ HORIZON = 10000
 STEPS_PER_SECOND = 10   # playback speed
 PANEL_WIDTH = 370       # pixels; width of the side panel
 
-# One colour per robot, colour-blind-safe: Okabe-Ito without its yellow (hard to see
-# on white) and black (used for sensors), plus wine and olive from Paul Tol's palette.
+# Robot colours use Okabe-Ito plus wine and olive from Paul Tol's palette.
+# Omit yellow for contrast on white and reserve black for high-level tasks.
 ROBOT_COLORS = ["#0072B2", "#E69F00", "#009E73", "#D55E00",
                 "#CC79A7", "#56B4E9", "#882255", "#999933"]
 from scripts.data.study_config import ALGORITHM_NAMES, POLICY_NAMES
@@ -255,8 +255,8 @@ class Viewer:
             self.performance_table.heading(key, text=title)
             self.performance_table.column(key, width=width, minwidth=55, anchor='w' if key=='metric' else 'center')
         self.performance_table.pack(fill='x')
-        self.performance_table.insert('', 'end', iid='energy', values=('Tour length', '—', '—', '—'))
-        self.performance_table.insert('', 'end', iid='wait', values=('Completion time', '—', '—', '—'))
+        self.performance_table.insert('', 'end', iid='fleet_travel', values=('Tour length', '—', '—', '—'))
+        self.performance_table.insert('', 'end', iid='completion_time', values=('Completion time', '—', '—', '—'))
         summary = ttk.Frame(body)
         summary.pack(fill='x', pady=(12, 8))
         summary.columnconfigure((0, 1), weight=1, uniform='summary')
@@ -264,7 +264,7 @@ class Viewer:
         self.objective_box.grid(row=0, column=0, sticky='nsew', padx=(0, 5))
         self.objective_value = ttk.Label(self.objective_box, text='—', font=self.bold)
         self.objective_value.pack(anchor='w', pady=(0, 5))
-        ttk.Label(self.objective_box, text='J = (1 − λ) × Σ completion time\n     + λ × Σ tour length',
+        ttk.Label(self.objective_box, text='J = (1 − λ) × Σ completion time\n     + λ × fleet travel',
                   font=(self.small[0], 9)).pack(anchor='w')
         self.clusters_box = ttk.LabelFrame(summary, text='Clusters shared', padding=8)
         self.clusters_box.grid(row=0, column=1, sticky='nsew', padx=(5, 0))
@@ -358,12 +358,12 @@ class Viewer:
         toggle.pack(side="left")
         self.setting_widgets.append((toggle, "normal"))
         # A display option, not a setting: it redraws without recalculating.
-        ttk.Checkbutton(toggles, text="Show routes", variable=self.show_routes,
+        ttk.Checkbutton(toggles, text="Show tours", variable=self.show_routes,
                         command=self.redraw_routes).pack(side="left", padx=(16, 0))
         return bar
 
     def redraw_routes(self):
-        """Show or hide route lines and their legend group at the current step."""
+        """Show or hide tour lines and their legend group at the current step."""
         if not hasattr(self, 'map_legend'):
             return
         self.map_legend.remove()
@@ -613,10 +613,12 @@ class Viewer:
         self.set_result_status('' if complete else
                                'Incomplete mission — final totals unavailable; robot rows show completed work.')
         fmt = lambda value: '—' if value is None else f'{value:,.1f}'
-        energy = [metrics[k] if complete else None for k in ('energy', 'mean_energy', 'max_energy')]
-        wait = [metrics[k] if complete else None for k in ('total_wait', 'mean_wait', 'max_completion')]
-        self.performance_table.item('energy', values=('Tour length', *map(fmt, energy)))
-        self.performance_table.item('wait', values=('Completion time', *map(fmt, wait)))
+        tour_lengths = [metrics[k] if complete else None
+                        for k in ('fleet_travel', 'mean_tour_length', 'max_tour_length')]
+        completion_times = [metrics[k] if complete else None
+                            for k in ('total_completion_time', 'mean_completion_time', 'max_completion')]
+        self.performance_table.item('fleet_travel', values=('Tour length', *map(fmt, tour_lengths)))
+        self.performance_table.item('completion_time', values=('Completion time', *map(fmt, completion_times)))
         self.objective_value.configure(text=fmt(metrics['objective'] if complete else None))
         rate = metrics['shared_cluster_rate']
         if complete and rate is not None:
@@ -687,7 +689,7 @@ class Viewer:
             else (INK, '#ffffff', '#f6f8fb', '#eaf1fc')
         )
         base_rgb = matplotlib.colors.to_rgb(base)
-        for tag, color in (('tour', band), ('wait', base), ('summary', summary)):
+        for tag, color in (('tour', band), ('completion_time', base), ('summary', summary)):
             self.comparison_table.tag_configure(tag, background=color, foreground=ink)
         for i, color in enumerate(ROBOT_COLORS, 1):
             robot_rgb = matplotlib.colors.to_rgb(color)
@@ -719,7 +721,7 @@ class Viewer:
             self.comparison_table.delete(item)
         for index, row in enumerate(rows):
             self.comparison_table.insert('', 'end', values=row,
-                                         tags=('tour' if index < 3 else 'wait' if index < 6 else 'summary',))
+                                         tags=('tour' if index < 3 else 'completion_time' if index < 6 else 'summary',))
         self.comparison_table.configure(height=max(1, len(rows)))
         self.comparison_frame.pack(after=self.compare_button, anchor='w', fill='x', pady=(0, 6))
         self._comparison_render_key = render_key
@@ -742,8 +744,12 @@ class Viewer:
         if not current['mission_complete']:
             return description, [], 'Comparison available when the current mission completes.'
         rows = []
-        for label, key in [('Total tour length', 'energy'), ('Mean tour length', 'mean_energy'), ('Max tour length', 'max_energy'),
-                           ('Total completion time', 'total_wait'), ('Mean completion time', 'mean_wait'), ('Max completion time', 'max_completion'),
+        for label, key in [('Fleet travel', 'fleet_travel'),
+                           ('Mean tour length', 'mean_tour_length'),
+                           ('Max tour length', 'max_tour_length'),
+                           ('Total completion time', 'total_completion_time'),
+                           ('Mean completion time', 'mean_completion_time'),
+                           ('Max completion time', 'max_completion'),
                            ('Objective J', 'objective')]:
             before, after = old[key], current[key]
             difference = '0.0' if round(after-before, 1) == 0 else f'{after-before:+,.1f}'
@@ -885,7 +891,7 @@ class Viewer:
         self.draw_legend(m, self.discovery_view.get(), pseudo_depot)
 
     def draw_legend(self, robots, discovery=True, pseudo_depot=False):
-        """Five compact groups matching the map key: places, tasks, meaning, routes, robots."""
+        """Group the map key by places, tasks, meaning, tours and robots."""
         def entry(label, kind, color=INK):
             icon = DrawingArea(22, 12, 0, 0)
             if kind == 'fill':
@@ -913,8 +919,8 @@ class Viewer:
                          entry('completed by','task',ROBOT_COLORS[0])) if discovery else
                   column(entry('served task','served',FAINT),entry('robot','task',ROBOT_COLORS[0]))]
         if self.show_routes.get():
-            groups.append(column(entry('planned route','planned',ROBOT_COLORS[0]),
-                                 entry('route','route',ROBOT_COLORS[0])))
+            groups.append(column(entry('planned tour','planned',ROBOT_COLORS[0]),
+                                 entry('tour','route',ROBOT_COLORS[0])))
         robot_rows = [HPacker(children=[entry(f'R{i+1}','task',ROBOT_COLORS[i])
                                         for i in range(start,min(start+4,robots))],
                               align='center',pad=0,sep=7) for start in range(0,robots,4)]
@@ -1055,10 +1061,11 @@ class Viewer:
 
 
 def task_names(instance):
-    """Short names for every task, in cluster order: high-level tasks are numbered from
-    the left of the coast (1, 2, …), and each low-level task gets its sensor's number
-    plus a letter (1a, 1b, …, then aa, ab, … past z), so a cluster reads as belonging to
-    its sensor. The depot stays D."""
+    """Number high-level tasks from left to right along the coast (1, 2, …).
+
+    Each low-level task gets its parent high-level task's number and a letter
+    suffix in cluster order (1a, 1b, …, then 1aa, 1ab, … after 1z).
+    """
     names = {}
     for k, high in enumerate(instance.high_tasks, start=1):
         names[high] = str(k)
@@ -1074,7 +1081,7 @@ def task_names(instance):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--algorithm", choices=list(ALGORITHMS),
-                    help="algorithm for steps 1a and 3a to start with")
+                    help="algorithm for initial tour construction and replanning upon task discovery")
     ap.add_argument("--idle", choices=list(IDLE_POLICIES),
                     help="idle policy (where robots with no tasks go) to start with")
     ap.add_argument('--service-time', type=int, default=0, help='low-level service duration (0–60; larger values snap to 60)')

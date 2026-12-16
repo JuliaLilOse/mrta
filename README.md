@@ -1,15 +1,36 @@
-# MRTA
+# Planning for Tasks Discovered During a Mission
 
-A simulator for multi-robot task allocation as new tasks are discovered. Robots
-visit known high-level tasks, reveal nearby low-level tasks, complete the work and
-return to a depot. Low-level tasks can require service time.
+This multi-robot task allocation (MRTA) simulator models a fleet of $m$ robots
+deployed from a common depot $D$ on a two-dimensional grid $G$. Each move
+takes one time step and carries a robot one cell horizontally or vertically.
 
-The study compares task completion time and fleet travel across three online
-algorithms, two offline baselines, and three idle policies. Travel counts grid moves.
+Before departure, the planner constructs a tour for each robot over the known
+high-level tasks $T_H$. A robot completes a high-level task upon arrival and
+may discover a cluster of nearby low-level tasks from $T_L$. The planner
+immediately updates the remaining tours to assign the newly revealed tasks.
+Only low-level tasks have a service time, which is fixed within each mission
+and may be zero. The mission ends when all tasks are complete and all robots
+have returned to $D$.
+
+For tours $\Pi = \lbrace\pi_1,\ldots,\pi_m\rbrace$ and tasks
+$\mathcal{T} = T_H \cup T_L$, the objective is to minimize the weighted sum
+of task completion times and total fleet travel.
+
+$$
+\min_{\Pi}\; (1-\lambda)\sum_{t \in \mathcal{T}} C(t,\Pi) + \lambda\sum_{i=1}^{m} \ell(\pi_i)
+$$
+
+$C(t,\Pi)$ measures the time from mission start until task $t$ is complete,
+including any service time. $\ell(\pi_i)$ counts robot $i$'s grid moves,
+including its return to the depot. The weight $\lambda \in [0,1]$ controls
+the trade-off between completion time and travel.
+
+The study compares Greedy, Reassign and Local Search with two offline baselines
+and examines the effects of idle robot policies and predictive planning.
 
 ## Setup
 
-Requires Python 3.10+. Run commands from the repository root:
+Use Python 3.11 or later and run these commands from the repository root.
 
 ```bash
 python3 -m venv .venv
@@ -29,9 +50,9 @@ graphical desktop.
 | Rebuild both figures from saved runs | `python -m scripts.figures.presentation_tradeoffs` |
 | Run tests | `python -m pytest -q` |
 
-The [main trade-off](results/final/01_tradeoff_five_algorithms.svg) compares five
+The [main trade-off](docs/figures/01_tradeoff_five_algorithms.png) compares five
 algorithms with Home and prediction off. The
-[nine-panel trade-off](results/final/01_tradeoff_offline_baselines_slide.svg)
+[nine-panel trade-off](docs/figures/01_tradeoff_offline_baselines_slide.png)
 shows how idle policy and prediction affect each online algorithm against its
 offline baseline.
 

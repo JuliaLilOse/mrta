@@ -1,19 +1,14 @@
-"""Discrete-time simulation of the method:
+"""Simulate initial tour construction and replanning upon task discovery.
 
-1.  Get T_H
-1a.     compute initial tours pi_1..pi_m over T_H
-2.  for time = 0 to time = horizon (1000 by default)
-3.      T_L, T_H <- check if T_H locations were reached
-3a.     if T_L is not empty: assign T_L u T_H, update tours pi_1..pi_m
-4.      move all robots along pi_1..pi_m (a robot with an empty tour heads
-        where the idle policy sends it: back to the depot by default)
-The mission ends early when every known task is served and every robot is
-back at the depot.
+All m robots start at depot D. The planner's initial() procedure constructs
+tours over the known high-level tasks T_H. Completing a high-level task may
+reveal a cluster of low-level tasks from T_L. The planner's update() procedure
+assigns newly revealed tasks before the robots move again.
 
-Steps 1a and 3a are delegated to an Algorithm (see mrta/algorithms/), chosen
-by name (a key of ALGORITHMS) or passed in directly as an Algorithm subclass.
-Where idle robots go in step 4 is up to an IdlePolicy (see mrta/idle.py), chosen
-separately by name (a key of IDLE_POLICIES) or passed in as a policy object.
+At each time step, a robot moves one cell horizontally or vertically, stays
+to service a low-level task, or waits at its destination. The idle policy
+sends robots with empty tours back to D by default. The simulation stops
+when all tasks are complete and all robots are at D, or at the time horizon.
 """
 from __future__ import annotations
 
@@ -26,12 +21,8 @@ from .objective import Objective, Tours
 from .prediction import Prediction
 from .problem import Cell, Instance, Task
 
-# λ values compared by scripts.collect and offered in the GUI: the weight on energy, with
-# 1 - λ on waiting. Waiting sums over every task, so it outweighs energy unless λ
-# is close to 1; one cell of travel costs λ / (1 - λ) units of waiting, here
-# 0, 1, 4, 9, 19 and 99. The values are closest together from 0.8 up, where waiting
-# rises fastest; 0.5 is the knee of the wait–energy curve. (Results before 2026-11-05
-# also have 0.25, 0.6 and 0.7.)
+# λ weights total fleet travel and 1 − λ weights the sum of task completion times.
+# The viewer offers these six values. scripts.collect uses a finer range by default.
 LAMBDAS = [0, 0.5, 0.8, 0.9, 0.95, 0.99]
 
 
@@ -39,44 +30,44 @@ LAMBDAS = [0, 0.5, 0.8, 0.9, 0.95, 0.99]
 class Result:
     algorithm: str
     idle: str                 # name of the idle policy
-    lam: float
-    objective: float          # J = (1 - lam) * total_wait + lam * energy
-    total_wait: int
-    energy: int
-    tour_lengths: list[int]   # each robot's moves, including the way back; sums to energy
+    lam: float                # Travel weight λ in [0, 1].
+    objective: float          # J(Π) for the simulated mission.
+    total_completion_time: int  # Sum of C(t, Π) over known tasks.
+    fleet_travel: int         # Sum of ℓ(π_i) across robots.
+    tour_lengths: list[int]   # Each robot's grid moves ℓ(π_i), including return to D.
     served: int
-    known: int                # tasks revealed during the run (T_H + revealed T_L)
-    makespan: int             # time at which the last task was serviced
+    known: int                # Number of high-level and revealed low-level tasks.
+    makespan: int             # Completion time of the last task completed.
     mission_end: int          # time at which the simulation stopped
-    replans: int              # number of step-3a updates
+    replans: int              # Number of updates triggered by task discovery.
     plan_seconds: float       # wall-clock time spent in the algorithm
-    service_time: int = 0     # fixed, non-preemptive L service; H service stays zero
-    total_start_wait: int = 0 # sum of service start times, censored at horizon
+    service_time: int = 0     # Fixed service time for each low-level task in this mission.
+    total_service_start_time: int = 0  # Sum of service start times, capped at the horizon.
     started_at: dict[Task, int] = field(repr=False, default_factory=dict)
-    done_at: dict[Task, int] = field(repr=False, default_factory=dict)   # service time per served task
-    # Robot index (0-based) that served each task, and that revealed each T_L task
-    # (by serving its sensor), and the time each T_L task was revealed.
+    done_at: dict[Task, int] = field(repr=False, default_factory=dict)  # C(t, Π) for each completed task.
+    # Robot indices start at zero. The robot that completes a low-level task
+    # may differ from the robot that revealed it.
     served_by: dict[Task, int] = field(repr=False, default_factory=dict)
     discovered_by: dict[Task, int] = field(repr=False, default_factory=dict)
     revealed_at: dict[Task, int] = field(repr=False, default_factory=dict)
-    # Only filled with record=True: each robot's cell at every time step, and
-    # every plan made (step 1a, then each 3a) as (time, tours).
+    # With record=True, save robot positions at every step and the remaining
+    # tours after initial planning and each update as (time, tours).
     trajectories: list[list[Cell]] = field(repr=False, default_factory=list)
     plans: list[tuple[int, Tours]] = field(repr=False, default_factory=list)
 
     predictive: bool = False
 
     @property
-    def mean_wait(self) -> float:
-        return self.total_wait / self.known if self.known else 0.0
+    def mean_completion_time(self) -> float:
+        return self.total_completion_time / self.known if self.known else 0.0
 
     @property
-    def mean_start_wait(self) -> float:
-        return self.total_start_wait / self.known if self.known else 0.0
+    def mean_service_start_time(self) -> float:
+        return self.total_service_start_time / self.known if self.known else 0.0
 
     @property
     def handoffs(self) -> int:
-        """Served T_L tasks whose robot is not the one that revealed them."""
+        """Count low-level tasks completed by a robot other than their discoverer."""
         return sum(self.served_by[task] != robot for task, robot in self.discovered_by.items()
                    if task in self.served_by)
 
@@ -109,21 +100,21 @@ def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
     clock = time.perf_counter()
     if predictive:
         objective.prediction = Prediction(grid, depot, instance.cluster_prior, instance.high_tasks, service_time)
-    tours = algo.initial(list(pos), 0, list(pending))                     # 1a
+    tours = algo.initial(list(pos), 0, list(pending))
     plan_seconds = time.perf_counter() - clock
     _check_tours(algo, tours, pending, m)
     if record:
         plans.append((0, [list(tour) for tour in tours]))
     replans = 0
 
-    for step in range(horizon + 1):                                       # 2
-        # A new plan can put a task under a robot that is already standing on
-        # it, so check arrivals again after every update until nothing changes.
-        while revealed := _serve_arrivals(tours, pos, step, pending, done_at,    # 3
+    for step in range(horizon + 1):
+        # A robot may already be at its newly assigned task. Check arrivals
+        # again after each update before advancing the mission clock.
+        while revealed := _serve_arrivals(tours, pos, step, pending, done_at,
                                           served_by, discovered_by, revealed_at,
                                           started_at, active, service_time,
                                           algo.immediate_clusters):
-            pending += revealed                                           # 3a
+            pending += revealed
             known += revealed
             objective.reveal_robots = {task: discovered_by[task] for task in revealed}
             objective.active = {i: task for i, (task, _) in active.items()}
@@ -143,7 +134,7 @@ def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
         if step == horizon or (not pending and all(p == depot for p in pos)):
             break
 
-        idle_goals = policy.goals(list(pos), tours, list(pending))        # 4
+        idle_goals = policy.goals(list(pos), tours, list(pending))
         for i in range(m):
             goal = tours[i][0].pos if tours[i] else idle_goals[i]
             if i not in active and pos[i] != goal:
@@ -152,18 +143,18 @@ def run(instance: Instance, m: int = 4, lam: float = 0.5, horizon: int = 1000,
             if record:
                 trajectories[i].append(pos[i])
 
-    # If the horizon stopped the robots early, charge their way back to the depot.
+    # At the horizon, include the shortest remaining return to D in fleet travel.
     tour_lengths = [moves[i] + grid.dist(pos[i], depot) for i in range(m)]
-    energy = sum(tour_lengths)
-    # Known tasks not served by the horizon are charged as waiting until the horizon.
-    total_wait = sum(done_at.get(task, horizon) for task in known)
+    fleet_travel = sum(tour_lengths)
+    # Use the horizon as the completion time of each known, unfinished task.
+    total_completion_time = sum(done_at.get(task, horizon) for task in known)
 
     return Result(
         algorithm=algo.name, idle=policy.name, lam=lam, predictive=predictive,
-        objective=(1 - lam) * total_wait + lam * energy,
-        total_wait=total_wait, energy=energy, tour_lengths=tour_lengths,
+        objective=(1 - lam) * total_completion_time + lam * fleet_travel,
+        total_completion_time=total_completion_time, fleet_travel=fleet_travel, tour_lengths=tour_lengths,
         service_time=service_time, started_at=started_at,
-        total_start_wait=sum(started_at.get(task, horizon) for task in known),
+        total_service_start_time=sum(started_at.get(task, horizon) for task in known),
         served=len(done_at), known=len(known),
         makespan=max(done_at.values(), default=0), mission_end=mission_end,
         replans=replans, plan_seconds=plan_seconds,
@@ -177,7 +168,7 @@ def _serve_arrivals(tours, pos: list[Cell], step: int, pending: list[Task],
                     discovered_by: dict[Task, int], revealed_at: dict[Task, int],
                     started_at: dict[Task, int], active: dict[int, tuple[Task, int]],
                     service_time: int, immediate_clusters: bool) -> list[Task]:
-    """Start/finish non-preemptive service at tour heads; return revealed L tasks."""
+    """Process service at each tour's first task and return newly revealed low-level tasks."""
     revealed: list[Task] = []
     for robot, (tour, cell) in enumerate(zip(tours, pos)):
         while tour and tour[0].pos == cell:

@@ -3,7 +3,11 @@ from .greedy import Greedy
 
 
 class OfflineGreedy(Greedy):
-    """Fix the sensor tours at time zero and serve each cluster on discovery."""
+    """Offline Greedy fixes high-level task assignments and visiting order at time 0.
+
+    The robot that reveals a cluster completes all its low-level tasks
+    before resuming its high-level tour.
+    """
 
     name = "offline_greedy"
     immediate_clusters = True
@@ -13,8 +17,8 @@ class OfflineGreedy(Greedy):
         for task in revealed:
             robot = self.objective.reveal_robots[task]
             clusters.setdefault(robot, []).append(task)
-        # The sensor has already been removed from the head. Serve its cluster
-        # in a local greedy tour before resuming the fixed sensor sequence.
+        # GreedyInsert orders each cluster for the discovering robot alone.
+        # Score the onward trip to its next high-level task or, if none, depot D.
         for robot, tasks in clusters.items():
             tail = tours[robot]
             destination = tail[0].pos if tail else self.objective.depot

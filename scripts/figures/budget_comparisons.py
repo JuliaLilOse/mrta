@@ -8,16 +8,13 @@ from pathlib import Path
 import matplotlib
 matplotlib.use('Agg')
 
-from scripts.data.study_config import ROOT
+from scripts.data.study_config import BUDGET_FOLDER, study_definition
 from scripts.figures.algorithm_tradeoffs import OUTPUT as SWEEP_SOURCE
 from scripts.figures.budget_boxplots import FIGURE_NAME as BOXPLOTS
 from scripts.figures.budget_boxplots import draw_budget_boxplots
 from scripts.figures.budget_collaboration import FIGURE_PREFIX, draw_budget_collaboration
 from scripts.figures.budget_tradeoff import FIGURE_NAME as TRADEOFF
 from scripts.figures.budget_tradeoff import TABLE_NAME, draw_budget_tradeoff, summarize_runs, write_budget_table
-
-FOLDER = 'budget_comparisons'
-OUTPUT = ROOT / 'results' / 'final' / FOLDER
 
 
 def build_budget_comparisons(source, out, study_settings=None):
@@ -29,7 +26,7 @@ def build_budget_comparisons(source, out, study_settings=None):
     collaboration, sources = draw_budget_collaboration(rankings, settings, out)
     points.to_csv(out / 'tradeoff_values.csv', index=False)
     rankings.to_csv(out / 'tradeoff_budget_rankings.csv', index=False)
-    return points, rankings, settings, [TRADEOFF, BOXPLOTS, *collaboration], sources
+    return settings, [TRADEOFF, BOXPLOTS, *collaboration], sources
 
 
 def refresh_results_index(source, out, names, settings, collaboration_sources):
@@ -69,14 +66,15 @@ def refresh_results_index(source, out, names, settings, collaboration_sources):
 
 
 def main():
+    default_output = study_definition().final / BUDGET_FOLDER
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, default=SWEEP_SOURCE, help='Matched sweep directory')
-    parser.add_argument('--out', type=Path, default=OUTPUT, help='Output directory for the budget figures')
+    parser.add_argument('--out', type=Path, default=default_output, help='Output directory for the budget figures')
     args = parser.parse_args()
     source, out = args.source.resolve(), args.out.resolve()
     try:
-        _, _, settings, names, collaboration_sources = build_budget_comparisons(source, out)
-        if out == OUTPUT:
+        settings, names, collaboration_sources = build_budget_comparisons(source, out)
+        if out == default_output:
             refresh_results_index(source, out, names, settings, collaboration_sources)
     except (FileNotFoundError, ValueError) as exc:
         parser.error(str(exc))

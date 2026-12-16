@@ -1,4 +1,4 @@
-"""Problem definition: grid, tasks, instance generation and grid distances."""
+"""Define the grid G, depot D, known high-level tasks and hidden low-level tasks."""
 from __future__ import annotations
 
 import random
@@ -13,12 +13,12 @@ NEIGHBOURS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 @dataclass(frozen=True, eq=False)
 class Task:
-    """A location that one robot must visit. Tasks are never modified.
+    """A high-level task (H) or a low-level task (L).
 
-    High-level tasks (level "H", T_H) are known from the start. Each may hide a
-    cluster of low-level tasks (level "L", T_L) that is revealed when the
-    high-level task is completed. Tasks compare by identity, so two tasks on
-    the same cell differ.
+    The robots know T_H before departure. Arriving at a high-level task
+    completes it and reveals its cluster, if any. All low-level tasks in
+    T_L require the same service time within a mission, which may be zero.
+    Tasks at the same cell remain distinct.
     """
     id: int
     pos: Cell
@@ -37,7 +37,10 @@ class Task:
 
 
 class Grid:
-    """X-by-Y 4-connected grid with obstacles and cached BFS distances."""
+    """Grid G has X columns and Y rows, indexed from zero in the simulator.
+
+    Each horizontal or vertical move to a free cell takes one time step.
+    """
 
     def __init__(self, width: int, height: int, obstacles=frozenset()):
         self.width = width
@@ -93,8 +96,7 @@ class ClusterPrior:
 
 @dataclass(frozen=True)
 class Instance:
-    """A problem to solve: the grid, the depot D and the high-level tasks T_H
-    (each carrying its hidden cluster of T_L tasks). Never modified."""
+    """A mission on grid G with depot D, high-level tasks T_H and their hidden clusters."""
     grid: Grid
     depot: Cell
     high_tasks: tuple[Task, ...]
@@ -105,6 +107,7 @@ class Instance:
 
     @property
     def all_tasks(self) -> list[Task]:
+        """Return 𝒯 = T_H ∪ T_L, including tasks the robots have yet to discover."""
         return list(self.high_tasks) + [low for high in self.high_tasks for low in high.cluster]
 
 
@@ -117,15 +120,13 @@ def followup_cells(grid: Grid, parent: Cell, depot: Cell, radius: int) -> list[C
 def make_instance(width=80, height=40, obstacles=frozenset(), depot=None,
                   n_high=10, reveal_prob=0.6, max_cluster_size=6, cluster_radius=6,
                   seed=0) -> Instance:
-    """Random coastline instance: a long strip whose bottom edge is the shore.
+    """Place one high-level task near the middle of each coastal section.
 
-    The coast is split into n_high equal sections along x, each with one sensor
-    (high-level task) near the middle of its section, so sensors are spread
-    along the coast. With probability reveal_prob a sensor hides a cluster of
-    low-level tasks within cluster_radius shortest-path moves of it. The
-    cluster's size is random, from 1 to max_cluster_size (fewer if there are
-    not enough free cells nearby). The depot defaults to the middle of the shore. Only cells
-    reachable from the depot are used.
+    With probability reveal_prob, a high-level task reveals a cluster of
+    low-level tasks within cluster_radius moves, even across section boundaries.
+    Draw a size from 1 to max_cluster_size and cap it at the number of eligible
+    cells. All task locations are reachable from D, which defaults to the
+    middle of the shore.
     """
     rng = random.Random(seed)
     if depot is None:
@@ -143,13 +144,13 @@ def make_instance(width=80, height=40, obstacles=frozenset(), depot=None,
 
     high, next_id = [], n_high
     for high_id in range(n_high):
-        # This sensor's section of the coast: columns [lo, hi).
+        # Columns [lo, hi) bound this high-level task's section.
         lo, hi = high_id * width // n_high, (high_id + 1) * width // n_high
         section = [c for c in reachable if lo <= c[0] < hi]
         margin = (hi - lo) // 4
         middle = [c for c in section if lo + margin <= c[0] < hi - margin]
         if not middle:
-            raise ValueError(f"no reachable cell for sensor {high_id} in columns {lo}-{hi - 1}")
+            raise ValueError(f"no reachable cell for high-level task {high_id} in columns {lo}-{hi - 1}")
         pos = rng.choice(middle)
 
         cluster = []

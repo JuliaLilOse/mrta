@@ -43,7 +43,7 @@ def test_next_step_follows_shortest_path():
     assert steps == g.dist((0, 0), goal)
 
 
-def test_make_instance_is_reproducible_and_uses_distinct_cells():
+def test_make_instance_is_reproducible_and_uses_distinct_cells_within_each_cluster():
     a = make_instance(n_high=8, reveal_prob=1.0, max_cluster_size=3, seed=7)
     b = make_instance(n_high=8, reveal_prob=1.0, max_cluster_size=3, seed=7)
     assert [t.pos for t in a.all_tasks] == [t.pos for t in b.all_tasks]
@@ -53,7 +53,7 @@ def test_make_instance_is_reproducible_and_uses_distinct_cells():
     assert len({t.id for t in a.all_tasks}) == len(a.all_tasks)
 
 
-def test_sensors_are_spread_along_the_coast_with_diamond_clusters():
+def test_high_level_tasks_are_spread_along_the_coast_with_diamond_clusters():
     inst = make_instance(width=80, height=16, n_high=10, reveal_prob=1.0,
                          max_cluster_size=100, cluster_radius=6, seed=3)
     crosses = False
@@ -117,7 +117,7 @@ def test_make_instance_rejects_empty_clusters():
 
 
 @pytest.mark.parametrize("n_high", [0, -3])
-def test_make_instance_rejects_no_sensors(n_high):
+def test_make_instance_rejects_nonpositive_high_level_task_counts(n_high):
     with pytest.raises(ValueError, match="n_high"):
         make_instance(n_high=n_high)
 
@@ -127,16 +127,16 @@ def test_make_instance_rejects_no_sensors(n_high):
 def test_tour_cost_hand_computed():
     a = Task(0, (3, 0), "H")
     b = Task(1, (3, 4), "H")
-    # arrivals 3 and 7 -> wait 10; energy 7 out + 7 back = 14
+    # C(a, Π) + C(b, Π) = 3 + 7 = 10 and ℓ(π₁) = 7 + 7 = 14.
     for lam in (0, 0.25, 1):
         p = Objective(Grid(10, 10), depot=(0, 0), lam=lam)
         assert p.tour_cost((0, 0), 0, [a, b]) == pytest.approx((1 - lam) * 10 + lam * 14)
 
 
-def test_wait_counts_from_time_zero_when_planning_later():
+def test_completion_time_counts_from_mission_start_when_replanning():
     p = Objective(Grid(10, 10), depot=(0, 0), lam=0)
     task = Task(0, (3, 0), "L")
-    # planned at time 5 from the depot: reached at 5 + 3 = 8
+    # Replanning at step 5 gives a completion time of 5 + 3 = 8.
     assert p.tour_cost((0, 0), 5, [task]) == 8
 
 
@@ -176,9 +176,9 @@ def test_positive_service_duration_matches_hand_computed_single_robot_mission(al
     result = run(inst, m=1, lam=0.5, algorithm=algorithm, service_time=5, record=True)
     assert result.started_at == {high: 1, a: 1, b: 8}
     assert result.done_at == {high: 1, a: 6, b: 13}
-    assert result.energy == 6
-    assert result.total_wait == 20
-    assert result.total_start_wait == 10
+    assert result.fleet_travel == 6
+    assert result.total_completion_time == 20
+    assert result.total_service_start_time == 10
     assert result.mission_end == 16
     assert result.trajectories[0][1:7] == [(1, 0)]*6
 
@@ -215,29 +215,32 @@ def test_service_in_progress_at_horizon_is_not_completed_early():
     assert result.started_at[child] == 0
     assert child not in result.done_at
     assert result.served == 1 and result.known == 2
-    assert result.energy == 0 and result.total_wait == 3
+    assert result.fleet_travel == 0 and result.total_completion_time == 3
 
 
-# ---- greedy ------------------------------------------------------------------
+# ---- Greedy and Reassign -----------------------------------------------------
 
-def test_greedy_update_keeps_existing_tours_and_adds_each_task_once():
-    greedy = Greedy(Objective(Grid(8, 8), depot=(0, 0), lam=0.5))
-    existing = [[Task(0, (2, 2), "H")], []]
-    new = [Task(1, (5, 5), "L"), Task(2, (1, 6), "L")]
-    tours = greedy.update([(0, 0), (0, 0)], 0, existing, existing[0] + new, new)
-    assert served_ids(tours) == [0, 1, 2]
-    assert existing == [[existing[0][0]], []]          # input tours are not modified
+def test_greedy_keeps_assignments_and_order_while_reassign_rebuilds_tours():
+    objective = Objective(Grid(7, 4), depot=(3, 0), lam=0.5)
+    positions = [(1, 0), (5, 0)]
+    left = Task(0, (1, 1), "H")
+    right = Task(1, (5, 1), "H")
+    far_left = Task(2, (1, 2), "H")
+    far_right = Task(3, (5, 2), "H")
+    a, b = Task(4, (1, 3), "L"), Task(5, (4, 2), "L")
+    # Both robots currently have to cross the grid to reach their second task.
+    existing = [[left, far_right], [right, far_left]]
+    pending = [left, right, far_left, far_right, a, b]
 
+    greedy = Greedy(objective)
+    inserted = greedy.update(positions, 2, existing, pending, [a, b])
+    assert inserted == [[left, a, far_right], [right, b, far_left]]
+    assert existing == [[left, far_right], [right, far_left]]
 
-def test_greedy_reassign_update_replans_all_pending_from_scratch():
-    objective = Objective(Grid(8, 8), depot=(0, 0), lam=0.5)
-    positions = [(0, 0), (0, 0)]
-    old = Task(0, (2, 2), "H")
-    new = [Task(1, (5, 5), "L"), Task(2, (1, 6), "L")]
-    existing = [[], [old]]                            # a placement greedy would not choose
-    tours = GreedyReassign(objective).update(positions, 0, existing, [old] + new, new)
-    assert tours == GreedyReassign(objective).initial(positions, 0, [old] + new)
-    assert existing == [[], [old]]                    # input tours are not modified
+    rebuilt = GreedyReassign(objective).update(positions, 2, existing, pending, [a, b])
+    assert rebuilt == greedy.initial(positions, 2, pending)
+    assert rebuilt == [[left, far_left, a], [right, far_right, b]]
+    assert existing == [[left, far_right], [right, far_left]]
 
 
 @pytest.mark.parametrize("lam", [0.5, 0.9])
@@ -252,6 +255,59 @@ def test_greedy_is_near_optimal_on_tiny_instances(seed, lam):
     assert objective.total_cost(positions, 0, tours) <= 1.20 * optimum
 
 
+# ---- Local Search ------------------------------------------------------------
+
+@pytest.mark.parametrize("lam", [0, 0.5, 0.99, 1])
+def test_local_search_improves_initial_tours_at_different_travel_weights(lam):
+    # On this instance Greedy leaves room for improvement at every tested weight.
+    inst = make_instance(n_high=12, seed=3)
+    objective = Objective(inst.grid, inst.depot, lam)
+    positions = [inst.depot] * 3
+    tasks = list(inst.high_tasks)
+    greedy = Greedy(objective).initial(positions, 0, tasks)
+    improved = ALGORITHMS["greedy_ls"](objective).initial(positions, 0, tasks)
+    assert served_ids(improved) == sorted(t.id for t in tasks)
+    assert objective.total_cost(positions, 0, improved) < objective.total_cost(positions, 0, greedy)
+
+
+def compare_replanning(instance, robots):
+    """Compare the same initial tours before and after a single discovery."""
+    greedy = run(instance, m=robots, lam=0.5, algorithm="greedy", record=True)
+    improved = run(instance, m=robots, lam=0.5, algorithm="greedy_ls", record=True)
+    assert greedy.plans[0] == improved.plans[0]
+    assert greedy.replans == improved.replans == 1
+    return greedy, improved
+
+
+def test_local_search_relocates_a_high_level_task_to_another_robot_after_discovery():
+    low = Task(3, (1, 4), "L")
+    parent = Task(0, (1, 0), "H", (low,))
+    a, b = Task(1, (1, 1), "H"), Task(2, (3, 0), "H")
+    instance = Instance(Grid(4, 5), (0, 0), [parent, a, b])
+    greedy, improved = compare_replanning(instance, robots=2)
+
+    # Robot 1 can complete a on the way to the newly revealed task.
+    assert greedy.plans[1] == (1, [[a, b], [low]])
+    assert improved.plans[1] == (1, [[b], [a, low]])
+    assert (greedy.fleet_travel, improved.fleet_travel) == (18, 16)
+    assert (greedy.objective, improved.objective) == (16, 14.5)
+
+
+def test_local_search_two_opt_removes_a_zigzag_after_discovery():
+    low = Task(5, (1, 4), "L")
+    parent = Task(0, (0, 1), "H", (low,))
+    a, b = Task(1, (0, 3), "H"), Task(2, (2, 3), "H")
+    c, d = Task(3, (2, 4), "H"), Task(4, (3, 2), "H")
+    instance = Instance(Grid(4, 5), (0, 0), [parent, a, b, c, d])
+    greedy, improved = compare_replanning(instance, robots=1)
+
+    # No single relocation helps. Reversing [b, c, low] saves two moves.
+    assert greedy.plans[1] == (1, [[a, b, c, low, d]])
+    assert improved.plans[1] == (1, [[a, low, c, b, d]])
+    assert (greedy.fleet_travel, improved.fleet_travel) == (16, 14)
+    assert (greedy.objective, improved.objective) == (24.5, 22.5)
+
+
 # ---- simulation --------------------------------------------------------------
 
 @pytest.mark.parametrize("idle", list(IDLE_POLICIES))
@@ -263,30 +319,25 @@ def test_simulation_serves_everything_and_reveals_clusters(algorithm, idle):
     assert res.served == res.known
     assert res.mission_end < 1000                    # everyone made it home before the horizon
     assert 1 <= res.replans <= 8                     # simultaneous reveals share one replan
-    assert res.objective == 0.5 * res.total_wait + 0.5 * res.energy
-    assert res.total_wait == sum(res.done_at.values())
+    assert res.objective == 0.5 * res.total_completion_time + 0.5 * res.fleet_travel
+    assert res.total_completion_time == sum(res.done_at.values())
 
 
-def test_low_level_task_waits_from_time_zero():
-    # Robot 2 idles at the depot; the child revealed at time 2 is on its cell.
+def test_handoff_at_the_depot_counts_completion_time_from_mission_start():
+    # Robot 1 is idle at the depot when the low-level task appears there at step 2.
     child = Task(1, (0, 0), "L")
     parent = Task(0, (2, 0), "H", cluster=(child,))
     inst = Instance(Grid(5, 5), depot=(0, 0), high_tasks=[parent])
     res = run(inst, m=2, lam=0.5)
     assert res.done_at == {parent: 2, child: 2}
-    assert res.total_wait == 4                       # both wait 2, counted from time 0
-
-
-def test_handoff_when_another_robot_serves_a_revealed_task():
-    # Same setup: robot 0 reveals the child at the sensor, idle robot 1 serves it.
-    child = Task(1, (0, 0), "L")
-    parent = Task(0, (2, 0), "H", cluster=(child,))
-    res = run(Instance(Grid(5, 5), depot=(0, 0), high_tasks=[parent]), m=2, lam=0.5)
+    assert res.total_completion_time == 4  # Both tasks complete at step 2.
     assert res.served_by == {parent: 0, child: 1}
     assert res.discovered_by == {child: 0}
     assert res.revealed_at == {child: 2}             # served the same step it was revealed
     assert res.handoffs == 1
-    # With one robot, whoever reveals a task also serves it.
+
+
+def test_single_robot_completes_its_own_discoveries():
     solo = run(make_instance(n_high=6, reveal_prob=1.0, seed=2), m=1)
     assert len(solo.discovered_by) == solo.known - 6 and solo.handoffs == 0
 
@@ -306,7 +357,7 @@ def test_record_keeps_every_plan():
     assert res.plans[0][0] == 0
     assert [made for made, _ in res.plans] == sorted(made for made, _ in res.plans)
     first_tours = res.plans[0][1]
-    assert sorted(task.id for tour in first_tours for task in tour) == list(range(6))
+    assert served_ids(first_tours) == list(range(6))
     assert run(inst, m=2).plans == []                      # nothing kept without record
 
 
@@ -323,8 +374,9 @@ def test_robots_return_to_depot_and_every_move_is_charged():
     assert res.served == res.known
     assert all(traj[-1] == inst.depot for traj in res.trajectories)
     assert res.mission_end >= res.makespan
-    assert res.energy == sum(sum(a != b for a, b in zip(tr, tr[1:])) for tr in res.trajectories)
-    assert res.tour_lengths == [sum(a != b for a, b in zip(tr, tr[1:])) for tr in res.trajectories]
+    moves = [sum(a != b for a, b in zip(tr, tr[1:])) for tr in res.trajectories]
+    assert res.fleet_travel == sum(moves)
+    assert res.tour_lengths == moves
 
 
 def test_horizon_charges_unserved_tasks_and_the_way_home():
@@ -332,10 +384,10 @@ def test_horizon_charges_unserved_tasks_and_the_way_home():
     res = run(inst, m=1, horizon=5, record=True)
     assert res.mission_end == 5
     assert res.served < res.known
-    assert res.total_wait >= (res.known - res.served) * 5
+    assert res.total_completion_time >= (res.known - res.served) * 5
     final = res.trajectories[0][-1]
-    assert res.energy == 5 + inst.grid.dist(final, inst.depot)   # 5 moves made + the way back
-    assert res.tour_lengths == [res.energy]
+    assert res.fleet_travel == 5 + inst.grid.dist(final, inst.depot)   # 5 moves made + the way back
+    assert res.tour_lengths == [res.fleet_travel]
 
 
 def test_empty_instance_and_zero_horizon():
@@ -344,7 +396,7 @@ def test_empty_instance_and_zero_horizon():
     assert (res.objective, res.mission_end, res.served, res.known) == (0, 0, 0, 0)
 
     res = run(make_instance(n_high=3, seed=0), m=1, horizon=0)
-    assert res.served == 0 and res.energy == 0 and res.mission_end == 0
+    assert res.served == 0 and res.fleet_travel == 0 and res.mission_end == 0
 
 
 # ---- idle policies -----------------------------------------------------------
@@ -358,7 +410,7 @@ def test_idle_robot_heads_home_after_finishing_its_tasks():
 
 
 def pseudo_depot_instance():
-    """Depot in the middle of the shore, two sensors on each side."""
+    """A depot in the middle of the shore with two high-level tasks on each side."""
     left = (Task(0, (2, 8), "H"), Task(1, (4, 6), "H"))
     right = (Task(2, (16, 8), "H"), Task(3, (20, 10), "H"))
     return Instance(Grid(21, 11), depot=(10, 0), high_tasks=left + right), left, right
@@ -376,7 +428,7 @@ def test_pseudo_depots_sit_partway_between_the_depot_and_each_side():
         PseudoDepot(alpha=1.5)
 
 
-def test_pseudo_depot_keeps_one_robot_per_point_while_its_side_has_unvisited_sensors():
+def test_pseudo_depot_keeps_one_robot_per_point_while_its_side_has_unvisited_high_level_tasks():
     inst, left, right = pseudo_depot_instance()
     policy = PseudoDepot(alpha=0.5)
     policy.start(inst)
@@ -389,7 +441,7 @@ def test_pseudo_depot_keeps_one_robot_per_point_while_its_side_has_unvisited_sen
     assert policy.goals(positions, [[left[0]], [], []], pending) == {1: points[1], 2: points[0]}
     # Robot 0 is idle again, but the point stays with robot 2.
     assert policy.goals(positions, [[], [], []], pending) == {0: depot, 1: points[1], 2: points[0]}
-    # The left sensors are visited: nothing more can appear there, so its robot goes home.
+    # All high-level tasks on the left are complete, so the idle robot returns to D.
     assert policy.goals(positions, [[], [], []], list(right)) == {0: depot, 1: points[1], 2: depot}
     assert policy.goals(positions, [[], [], []], []) == {0: depot, 1: depot, 2: depot}
 
@@ -411,7 +463,7 @@ def test_unknown_idle_policy_is_rejected():
         run(make_instance(n_high=3, seed=0), idle="no_such_policy")
 
 
-# ---- algorithms --------------------------------------------------------------
+# ---- custom algorithms -------------------------------------------------------
 
 class AllOnOne(Algorithm):
     """Trivial custom algorithm: every task goes to robot 0 in list order."""
@@ -422,18 +474,6 @@ class AllOnOne(Algorithm):
 
     def update(self, positions, step, tours, pending, revealed):
         return self.initial(positions, step, pending)
-
-
-@pytest.mark.parametrize("lam", [0, 0.5, 0.99])
-def test_local_search_never_plans_worse_than_greedy(lam):
-    inst = make_instance(n_high=12, seed=3)
-    objective = Objective(inst.grid, inst.depot, lam)
-    positions = [inst.depot, (5, 5), (30, 8)]
-    tasks = list(inst.high_tasks)
-    greedy = ALGORITHMS["greedy"](objective).initial(positions, 0, tasks)
-    improved = ALGORITHMS["greedy_ls"](objective).initial(positions, 0, tasks)
-    assert sorted(t.id for tour in improved for t in tour) == sorted(t.id for t in tasks)
-    assert objective.total_cost(positions, 0, improved) <= objective.total_cost(positions, 0, greedy)
 
 
 def test_algorithm_names_match_their_keys():
@@ -482,7 +522,9 @@ def test_unreachable_task_is_rejected():
         run(inst)
 
 
-def test_offline_greedy_serves_discoverers_cluster_before_next_sensor():
+# ---- offline planning --------------------------------------------------------
+
+def test_offline_greedy_serves_discoverers_cluster_before_next_high_level_task():
     low = Task(3, (1, 0), "L")
     highs = (Task(1, (0, 0), "H", (low,)), Task(2, (0, 0), "H"))
     instance = Instance(Grid(3, 1), (0, 0), highs)
@@ -490,7 +532,7 @@ def test_offline_greedy_serves_discoverers_cluster_before_next_sensor():
     result = run(instance, m=1, lam=0, algorithm="offline_greedy", service_time=2, record=True)
 
     first, second = result.plans[0][1][0]
-    # Equal-cost insertions put the last inserted sensor first.
+    # Equal-cost insertions put the last inserted high-level task first.
     assert (first, second) == highs[::-1]
     assert result.served_by[low] == result.discovered_by[low]
     assert result.done_at[low] == 3
@@ -502,6 +544,27 @@ def test_offline_greedy_serves_discoverers_cluster_before_next_sensor():
     assert result.done_at[low] == 3
     assert result.done_at[highs[1]] == 4
 
+
+def test_offline_local_search_keeps_the_improved_high_level_task_order():
+    # Greedy and Local Search assign different initial tours on this instance.
+    instance = make_instance(width=12, height=5, n_high=4, reveal_prob=1, seed=5)
+    options = dict(m=2, lam=0.5, record=True, service_time=4)
+    greedy = run(instance, algorithm="greedy", **options)
+    online = run(instance, algorithm="greedy_ls", **options)
+    offline = run(instance, algorithm="offline_ls", **options)
+
+    assert offline.plans[0] == online.plans[0]
+    assert offline.plans[0] != greedy.plans[0]
+    for robot, tour in enumerate(offline.plans[0][1]):
+        assigned = [task for task in instance.high_tasks if offline.served_by[task] == robot]
+        assert tour == sorted(assigned, key=offline.done_at.get)
+        for task, next_high in zip(tour, tour[1:]):
+            assert all(offline.done_at[low] <= offline.started_at[next_high] for low in task.cluster)
+    assert offline.served == len(instance.all_tasks)
+    assert offline.handoffs == 0
+
+
+# ---- prediction --------------------------------------------------------------
 
 @pytest.mark.parametrize("algorithm", ALGORITHMS)
 def test_prediction_preserves_reveal_semantics(algorithm):
@@ -526,26 +589,10 @@ def test_predictive_objective_prices_expected_service_and_departure():
     prior = ClusterPrior(probability=0.5, max_size=1, radius=1)
     prediction = Prediction(grid, depot, prior, [high], service_time=2)
 
-    waiting = Objective(grid, depot, lam=0, service_time=2, prediction=prediction)
-    energy = Objective(grid, depot, lam=1, service_time=2, prediction=prediction)
-    assert waiting.tour_cost(depot, 0, [high]) == 1 + 0.5 * 4
-    assert energy.tour_cost(depot, 0, [high]) == 0.5 * 2 + 0.5 * 4
-
-
-def test_offline_local_search_uses_local_search_initial_plan_and_keeps_sensor_order():
-    instance = make_instance(width=12, height=5, n_high=4, reveal_prob=1, seed=4)
-    options = dict(m=2, record=True, service_time=4)
-    online = run(instance, algorithm="greedy_ls", **options)
-    offline = run(instance, algorithm="offline_ls", **options)
-
-    assert offline.plans[0] == online.plans[0]
-    for robot, tour in enumerate(offline.plans[0][1]):
-        assert tour == sorted((task for task in instance.high_tasks
-                               if offline.served_by[task] == robot), key=offline.done_at.get)
-        for task, next_sensor in zip(tour, tour[1:]):
-            assert all(offline.done_at[low] <= offline.started_at[next_sensor] for low in task.cluster)
-    assert offline.served == len(instance.all_tasks)
-    assert offline.handoffs == 0
+    completion_only = Objective(grid, depot, lam=0, service_time=2, prediction=prediction)
+    travel_only = Objective(grid, depot, lam=1, service_time=2, prediction=prediction)
+    assert completion_only.tour_cost(depot, 0, [high]) == 1 + 0.5 * 4
+    assert travel_only.tour_cost(depot, 0, [high]) == 0.5 * 2 + 0.5 * 4
 
 
 def test_predictive_insertion_delta_matches_complete_tour_scoring():

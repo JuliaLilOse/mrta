@@ -2,10 +2,11 @@ from .greedy import Greedy
 
 
 class GreedyReassign(Greedy):
-    """Greedy cheapest insertion, as in Greedy, but on a reveal the current
-    tours are dropped and every unserved task is reassigned from scratch.
+    """Reassign constructs the same initial tours over T_H as Greedy.
 
-    Comparing it with Greedy shows what keeping placed tasks fixed costs.
+    Upon discovery, keep tasks in service fixed and use GreedyInsert to rebuild
+    the tours from all other known, unfinished high- and low-level tasks.
+    Both robot assignments and visiting order can change.
     """
     name = "greedy_reassign"
 

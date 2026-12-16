@@ -1,12 +1,8 @@
-"""The interface every algorithm implements.
+"""Initial tour construction and replanning upon task discovery.
 
-    1a. initial(positions, step, tasks)                    - tours over T_H at time 0
-    3a. update(positions, step, tours, pending, revealed)  - tours after T_L tasks appear
-
-`positions` are the robots' current cells, `tours` the current (partly executed)
-tours, `pending` every unserved known task (already including `revealed`), and
-`revealed` only the tasks that just appeared. Both return one task list per
-robot, together covering every task in `tasks` / `pending` exactly once.
+Each procedure returns one ordered list of remaining tasks per robot. Together,
+these lists cover every known, unfinished task exactly once. A task in service
+must stay first in its robot's tour until service is complete.
 """
 from __future__ import annotations
 
@@ -17,8 +13,7 @@ from ..problem import Cell, Task
 
 
 class Algorithm(ABC):
-    """Parent class of all algorithms. A subclass must implement both steps and
-    set `name`; `self.objective` scores tours (tour_cost, total_cost, insertion_delta)."""
+    """Base class for planners that use `self.objective` to evaluate tours."""
     immediate_clusters = False
     name = "unnamed"     # reported in Result.algorithm
 
@@ -27,9 +22,13 @@ class Algorithm(ABC):
 
     @abstractmethod
     def initial(self, positions: list[Cell], step: int, tasks: list[Task]) -> Tours:
-        """Step 1a."""
+        """Construct initial tours over the high-level tasks T_H from depot D at time 0."""
 
     @abstractmethod
     def update(self, positions: list[Cell], step: int, tours: Tours,
                pending: list[Task], revealed: list[Task]) -> Tours:
-        """Step 3a."""
+        """Update the remaining tours from the robots' current positions at time s.
+
+        `revealed` contains only the newly discovered low-level tasks from T_L.
+        `pending` includes these tasks and all other known, unfinished tasks.
+        """
