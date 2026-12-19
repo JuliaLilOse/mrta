@@ -5,19 +5,39 @@ import json
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+from matplotlib.legend_handler import HandlerTuple
 from matplotlib.lines import Line2D
 from matplotlib.ticker import LogLocator, MaxNLocator, NullFormatter, StrMethodFormatter
 import pandas as pd
 
 from scripts.data.prepare import choose_runs, source_metadata
-from scripts.data.study_config import ALGORITHM_NAMES, KEYS, POLICY_NAMES, ROOT, study_definition
+from scripts.data.study_config import (
+    ALGORITHM_COLORS, ALGORITHM_NAMES, KEYS, POLICY_NAMES, PREDICTION_COLORS, ROOT, study_definition,
+)
 
 OUTPUT = ROOT / 'results/algorithm_tradeoffs'
 REFERENCES = {'greedy_ls': 'offline_ls', 'greedy': 'offline_greedy',
               'greedy_reassign': 'offline_greedy'}
-HOME_COLORS = {'greedy': '#009E73', 'greedy_ls': '#D55E00', 'greedy_reassign': '#CC79A7'}
-OFFLINE_COLORS = {'offline_greedy': '#0072B2', 'offline_ls': '#E69F00'}
 DEPOT_COLORS = {'pseudo_depot': '#828282', 'pseudo_depot_used': '#181818'}
+PAIRED_LINES = {tuple: HandlerTuple(ndivide=None, pad=.35)}
+
+
+def tradeoff_subtitle(settings, *details):
+    robots = f"{settings['robots']} robots"
+    scenarios = f"{len(settings['seeds'])} matched scenarios"
+    return '      '.join((robots, scenarios, *details))
+
+
+def tradeoff_color(algorithm, idle, predictive):
+    if idle != 'home':
+        return DEPOT_COLORS[idle]
+    return (PREDICTION_COLORS if predictive else ALGORITHM_COLORS)[algorithm]
+
+
+def planner_handles(algorithm):
+    """Show both prediction settings beside one planner name."""
+    return (Line2D([], [], color=ALGORITHM_COLORS[algorithm], lw=2),
+            Line2D([], [], color=PREDICTION_COLORS[algorithm], lw=2, linestyle='--'))
 
 
 def load_study(output, *, include_p90=False):
@@ -71,7 +91,6 @@ def load_study(output, *, include_p90=False):
 
 def draw(stats, algo, baseline, settings, output):
     services = settings['services']
-    depot_colors = {'home': HOME_COLORS[algo], **DEPOT_COLORS}
     fig, axes = plt.subplots(1, len(services), figsize=(13.33, 3.5), squeeze=False)
     baseline_label = f'{ALGORITHM_NAMES[baseline]} + home'
     series = [(baseline, 'home', predictive) for predictive in (False, True)]
@@ -83,7 +102,7 @@ def draw(stats, algo, baseline, settings, output):
         for algorithm, idle, predictive in series:
             q = panel[panel.algorithm.eq(algorithm) & panel.idle.eq(idle)
                       & panel.predictive.eq(predictive)].sort_values('lam')
-            color = OFFLINE_COLORS[baseline] if algorithm == baseline else depot_colors[idle]
+            color = tradeoff_color(algorithm, idle, predictive)
             ax.errorbar(q.travel, q.completion, xerr=q.travel_sd, yerr=q.completion_sd,
                         fmt='none', ecolor=color, alpha=.10, elinewidth=.45, zorder=1)
             ax.plot(q.travel, q.completion, color=color,
@@ -111,17 +130,18 @@ def draw(stats, algo, baseline, settings, output):
         ylabel += ' (log scale)'
     axes[0, 0].set_ylabel(ylabel)
     fig.suptitle(f'{ALGORITHM_NAMES[algo]} trade-off', fontsize=16, fontweight='bold')
-    fig.text(.5, .9, f"{settings['robots']} robots · {len(settings['seeds'])} matched scenarios"
-             ' · Mean ± 1 SD', ha='center', color='#515963')
-    handles = [Line2D([], [], color=OFFLINE_COLORS[baseline], lw=2, label=baseline_label)]
-    handles.extend(Line2D([], [], color=depot_colors[idle], lw=1.65,
-                          label=label.capitalize()) for idle, label in POLICY_NAMES.items())
+    fig.text(.5, .9, tradeoff_subtitle(settings, 'Mean ± 1 SD'), ha='center', color='#515963')
+    handles = [planner_handles(baseline), planner_handles(algo)]
+    handles.extend(Line2D([], [], color=color, lw=1.65, label=POLICY_NAMES[idle].capitalize())
+                   for idle, color in DEPOT_COLORS.items())
     handles.extend(Line2D([], [], color='#606670', linestyle=style, lw=1.65, label=label)
                    for style, label in [('-', 'Prediction off'), ('--', 'Prediction on')])
     handles.extend(Line2D([], [], color='#606670', marker=marker, markerfacecolor='white',
                           linestyle='none', label=label)
                    for marker, label in [('s', 'Best travel'), ('o', 'Best completion')])
-    fig.legend(handles=handles, loc='lower center', ncol=8, frameon=False, fontsize=9)
+    labels = [baseline_label, 'Home', *(line.get_label() for line in handles[2:])]
+    fig.legend(handles, labels, handler_map=PAIRED_LINES, handlelength=3.6, columnspacing=1.1,
+               loc='lower center', ncol=8, frameon=False, fontsize=9)
     fig.supxlabel('Fleet travel (moves)', y=.105, fontsize=10)
     fig.tight_layout(rect=(.015, .13, .99, .87))
     for suffix in ('png', 'svg'):

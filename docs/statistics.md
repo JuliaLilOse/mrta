@@ -51,8 +51,9 @@ percentile confidence interval for each mean.
 ## Reading the trade-off figures
 
 The horizontal axis shows mean fleet travel. The vertical axis shows mean
-task completion time on a log scale. Whiskers show one sample standard
-deviation across scenarios. Lines connect successive $\lambda$ values.
-On each curve, a square marks minimum travel and a circle marks minimum
-completion time. In the nine-panel figure, dashed lines show prediction
-on and solid lines show prediction off.
+task completion time on a log scale. Lines connect successive $\lambda$
+values. Solid lines show prediction off and dashed lines show prediction on.
+
+The six-configuration figure shows only the curves. In the five-algorithm
+and nine-panel figures, whiskers show one sample standard deviation
+across scenarios.

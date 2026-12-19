@@ -10,11 +10,18 @@ ALGORITHM_NAMES = {'greedy': 'Greedy', 'greedy_reassign': 'Reassign', 'greedy_ls
 POLICY_NAMES = {'home': 'home', 'pseudo_depot': 'pseudo-depot',
                 'pseudo_depot_used': 'pseudo-depot (used only)'}
 ALGORITHM_COLORS = {
-    'greedy': '#1761D5',
-    'greedy_reassign': '#D02B73',
-    'greedy_ls': '#00836E',
-    'offline_greedy': '#7D9000',
-    'offline_ls': '#793BD2',
+    'greedy': '#008865',
+    'greedy_reassign': '#DB3E87',
+    'greedy_ls': '#E98500',
+    'offline_greedy': '#E1A611',
+    'offline_ls': '#3999D4',
+}
+PREDICTION_COLORS = {
+    'greedy': '#005544',
+    'greedy_reassign': '#622680',
+    'greedy_ls': '#AD3007',
+    'offline_greedy': '#AA7800',
+    'offline_ls': '#1754AF',
 }
 STYLES = {'home': '-', 'pseudo_depot': '--', 'pseudo_depot_used': ':'}
 POLICY_HATCHES = {'home': '', 'pseudo_depot': '///', 'pseudo_depot_used': '...'}

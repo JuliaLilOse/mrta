@@ -63,7 +63,7 @@ def draw(estimates, settings, output=OUTPUT):
                 ax.tick_params(labelsize=9)
             row[0].set_ylabel(METRICS[metric], fontsize=9)
     for ax, algorithm in zip(axes[0], REFERENCES):
-        ax.set_title(ALGORITHM_NAMES[algorithm], color=ALGORITHM_COLORS[algorithm], fontsize=12, fontweight='bold', pad=23)
+        ax.set_title(ALGORITHM_NAMES[algorithm], fontsize=12, fontweight='bold', pad=23)
     for ax in axes[-1]:
         ax.set_xlabel('λ (travel weight)')
         ax.set_xticks(settings['lambdas'] if len(settings['lambdas']) <= 6

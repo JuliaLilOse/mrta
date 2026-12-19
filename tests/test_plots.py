@@ -7,8 +7,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from scripts.data.study_config import series_for
+from scripts.data.study_config import ALGORITHM_COLORS, PREDICTION_COLORS, series_for
 from scripts.figures import presentation_tradeoffs as paper
+from scripts.figures.mission_collaboration import collaboration_values, draw_planner
 from scripts.figures.plot import (
     draw_boxes,
     draw_collaboration,
@@ -58,6 +59,25 @@ def test_aligned_travel_follows_task_identity(ranked_work):
     # Robot 1 wins the tie in seed 0 despite travelling less.
     np.testing.assert_allclose(values.travel, [35, 65, 0])
     assert values.travel.sum() == 100
+
+
+def test_mission_collaboration_averages_rates_before_plotting(ranked_work, tmp_path, saved_figures):
+    runs = ranked_work.drop_duplicates('seed').assign(known=6, n_high=[3, 2])
+    values = collaboration_values(runs, ranked_work)
+    # Mean of 2/3 and 4/4, rather than 6/7 across pooled tasks.
+    np.testing.assert_allclose(values.pickup_rate_pct, 100 * (2/3 + 1) / 2)
+    assert values.mean_robots_used.eq(2).all()
+    draw_planner(values, 'Greedy', (10, 100), tmp_path)
+    stem = '02_mission_collaboration_greedy'
+    fig = saved_figures[f'{stem}.pdf']
+    assert saved_figures[f'{stem}.svg'] is saved_figures[f'{stem}.png'] is fig
+    assert fig.get_suptitle() == 'Greedy Mission Collaboration'
+    tasks, travel = fig.axes
+    assert [t.get_text() for t in tasks.texts] == ['83%', 'pickup rate']
+    assert [t.get_text() for t in travel.texts] == ['2.0', 'mean robots used']
+    assert sum(p.get_height() for p in tasks.patches if p.get_hatch()) == 3
+    assert [p.get_height() for p in travel.patches] == [35, 65]
+    assert tasks.patches[0].get_facecolor() == travel.patches[0].get_facecolor()
 
 
 @pytest.mark.parametrize('rank', [ranked_task_values, ranked_travel_values])
@@ -156,23 +176,22 @@ def paper_points():
 def assert_paper_panel(ax, panel, *, inset=False):
     groups = panel.sort_values('lam').groupby(['algorithm', 'idle', 'predictive'])
     expected = sorted(
-        (tuple(curve.travel), tuple(curve.completion), '--' if predictive else '-')
-        for (_, _, predictive), curve in groups
+        (tuple(curve.travel), tuple(curve.completion), '--' if predictive else '-',
+         (PREDICTION_COLORS if predictive else ALGORITHM_COLORS)[algo] if idle == 'home'
+         else paper.DEPOT_COLORS[idle])
+        for (algo, idle, predictive), curve in groups
     )
     actual = sorted(
-        (tuple(line.get_xdata()), tuple(line.get_ydata()), line.get_linestyle())
-        for line in ax.lines if len(line.get_xdata()) > 1
+        (tuple(line.get_xdata()), tuple(line.get_ydata()), line.get_linestyle(), line.get_color())
+        for line in ax.lines
     )
     assert actual == expected
+    assert all(line.get_marker() == 'None' for line in ax.lines)
     if inset:
         return
 
     assert ax.get_yscale() == 'log'
     assert len(ax.containers) == groups.ngroups
-    for marker, metric in [('s', 'travel'), ('o', 'completion')]:
-        best = panel.loc[groups[metric].idxmin()]
-        marked = [tuple(line.get_xydata()[0]) for line in ax.lines if line.get_marker() == marker]
-        assert sorted(marked) == sorted(zip(best.travel, best.completion))
 
 
 def test_five_algorithms_use_home_without_prediction(paper_points, saved_figures, tmp_path):
@@ -181,6 +200,9 @@ def test_five_algorithms_use_home_without_prediction(paper_points, saved_figures
     fig = saved_figures['01_tradeoff_five_algorithms.png']
     assert saved_figures['01_tradeoff_five_algorithms.svg'] is fig
     assert fig.axes[0].get_gridspec().get_geometry() == (1, 3)
+    assert [text.get_text() for text in fig.legends[0].get_texts()] == [
+        'Offline Greedy', 'Offline Local Search', 'Greedy', 'Local Search', 'Reassign',
+    ]
 
     home = paper_points[paper_points.idle.eq('home') & ~paper_points.predictive]
     for ax, service in zip(fig.axes, SERVICES, strict=True):
@@ -190,16 +212,49 @@ def test_five_algorithms_use_home_without_prediction(paper_points, saved_figures
         assert_paper_panel(inset, panel, inset=True)
 
 
+def test_six_configurations_show_full_home_curves(paper_points, saved_figures, tmp_path):
+    settings = dict(services=SERVICES, robots=8, seeds=[0, 1])
+    paper.draw_six_configurations(paper_points, settings, tmp_path)
+    fig = saved_figures['01_tradeoff_six_configurations.png']
+    assert saved_figures['01_tradeoff_six_configurations.svg'] is fig
+    assert fig.axes[0].get_gridspec().get_geometry() == (1, 3)
+    assert all('SD' not in text.get_text() for text in fig.texts)
+    expected = {
+        'Local Search': ('greedy_ls', False),
+        'Local Search + prediction': ('greedy_ls', True),
+        'Offline Local Search': ('offline_ls', False),
+        'Greedy + prediction': ('greedy', True),
+        'Reassign': ('greedy_reassign', False),
+        'Reassign + prediction': ('greedy_reassign', True),
+    }
+    assert [text.get_text() for text in fig.legends[0].get_texts()] == list(expected)
+    home = paper_points[paper_points.idle.eq('home')]
+    for ax, service in zip(fig.axes, SERVICES, strict=True):
+        assert ax.get_yscale() == 'log'
+        assert not ax.child_axes and not ax.containers
+        assert len({line.get_color() for line in ax.lines}) == 6
+        panel = home[home.service_time.eq(service)]
+        for line, (algo, predictive) in zip(ax.lines, expected.values(), strict=True):
+            curve = panel[panel.algorithm.eq(algo) & panel.predictive.eq(predictive)].sort_values('lam')
+            np.testing.assert_allclose(line.get_xydata(), curve[['travel', 'completion']])
+            assert line.get_color() == (PREDICTION_COLORS if predictive else ALGORITHM_COLORS)[algo]
+            assert line.is_dashed() == predictive
+            assert line.get_marker() == 'None'
+
+
 def test_nine_panels_use_the_matching_offline_baseline(paper_points, saved_figures, tmp_path):
     settings = dict(services=SERVICES, robots=8, seeds=[0, 1])
     paper.draw_nine_panels(paper_points, settings, tmp_path)
     fig = saved_figures['01_tradeoff_offline_baselines_slide.png']
     assert saved_figures['01_tradeoff_offline_baselines_slide.svg'] is fig
     assert fig.axes[0].get_gridspec().get_geometry() == (3, 3)
+    labels = [text.get_text() for text in fig.legends[0].get_texts()]
+    assert labels == ['Pseudo-depot', 'Prediction off', 'Prediction on']
 
+    shown = paper_points[paper_points.idle.isin(['home', 'pseudo_depot'])]
     for ax, (planner, service) in zip(fig.axes, product(BASELINES, SERVICES), strict=True):
         algorithms = [planner, BASELINES[planner]]
-        panel = paper_points[paper_points.service_time.eq(service)]
+        panel = shown[shown.service_time.eq(service)]
         assert_paper_panel(ax, panel[panel.algorithm.isin(algorithms)])
 
 

@@ -22,9 +22,9 @@ Together these give **41,580 missions** across 22 configurations, 30 seeds,
 
 ## Reproduce the figures
 
-Follow the [setup instructions](../README.md#setup). Git ignores `results/`,
-so a fresh checkout needs all five collections. If you already have them,
-[skip to plotting](#plot-the-figures).
+Follow the [setup instructions](../README.md#setup). The full set of figures
+requires five collections. If you already have them, [skip to plotting](#plot-the-figures).
+You can [build the Reassign table](#reassign-table) without these collections.
 
 ### Collect the runs
 
@@ -50,10 +50,58 @@ code and settings. Only `--jobs` may change.
 python -m scripts.figures.presentation_tradeoffs
 ```
 
-The five-algorithm figure uses Home with prediction off. The nine-panel
-figure compares idle policies and prediction against offline baselines.
-Both figures and `tradeoff_values.csv` go to `results/final/`. To refresh
-the README previews, copy both PNGs to `docs/figures/`.
+All three trade-off figures show service times of 0, 20 and 60 steps.
+
+- The five-algorithm figure uses Home with prediction off.
+- The [six-configuration figure](figures/01_tradeoff_six_configurations.png)
+  uses Home throughout. It shows Local Search and Reassign with and without
+  prediction, Greedy with prediction and Offline Local Search without prediction.
+- The nine-panel figure compares Home and Pseudo-depot with prediction off
+  and on against offline baselines that use Home.
+
+The three mission collaboration figures show Local Search, Greedy and
+Reassign with Home and prediction off. Each column shows a service time,
+and each bar averages 30 missions at one of the six travel weights in the
+[study settings](../studies/current.json).
+
+Within each mission, we rank robots by tasks completed, breaking ties by
+robot ID. The travel bars use the same ranks. Hatching marks low-level
+tasks completed by another robot. The labels show the mean
+[pickup rate](statistics.md#collaboration) above the task bars and the
+mean number of robots completing at least one task above the travel bars.
+
+All six figures are saved as PNG and SVG in `results/final/` alongside
+`tradeoff_values.csv` and `mission_collaboration_values.csv`. The collaboration
+figures also include PDF versions. To rebuild just these three
+figures from `results/tradeoff_21/`, run
+`python -m scripts.figures.mission_collaboration`. To refresh the README
+previews, copy the main figure PNGs to `docs/figures/`.
+
+### Reassign table
+
+To reproduce just the [Reassign table](../README.md#where-the-reassign-curve-doubles-back)
+from a fresh checkout, run
+
+```bash
+python -m scripts.figures.reassign_evidence
+```
+
+The [generator](../scripts/figures/reassign_evidence.py) replays seeds 0–29
+at λ = 0.80, 0.50 and 0.20 with 8 robots, a service time of 60 steps, Home
+and prediction off. These 90 missions come from the main experiment.
+If the original sweep is present, the generator checks each replay against
+the corresponding task count, total completion time, fleet travel and
+mission end time in `results/tradeoff_21/runs.csv`.
+
+Final returns count each robot's moves after its last task, excluding
+time spent waiting. Discovery and completion times are measured from
+departure. The time from discovery to completion includes travel,
+waiting and service. We average task times within each mission first,
+then give each scenario equal weight.
+
+The main figure command also builds the [CSV](../results/final/03_reassign_evidence.csv)
+and [LaTeX table](../results/final/03_reassign_evidence.tex). The CSV keeps
+the unrounded means. The table rounds to one decimal place.
 
 ### Supplementary figures
 
