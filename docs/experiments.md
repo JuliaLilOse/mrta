@@ -22,9 +22,9 @@ Together these give **41,580 missions** across 22 configurations, 30 seeds,
 
 ## Reproduce the figures
 
-Follow the [setup instructions](../README.md#setup). Git ignores `results/`,
-so a fresh checkout needs all five collections. If you already have them,
-[skip to plotting](#plot-the-figures).
+Follow the [setup instructions](../README.md#setup). The full set of figures
+requires five collections. If you already have them, [skip to plotting](#plot-the-figures).
+You can [build the Reassign table](#reassign-table) without these collections.
 
 ### Collect the runs
 
@@ -54,6 +54,32 @@ The five-algorithm figure uses Home with prediction off. The nine-panel
 figure compares idle policies and prediction against offline baselines.
 Both figures and `tradeoff_values.csv` go to `results/final/`. To refresh
 the README previews, copy both PNGs to `docs/figures/`.
+
+### Reassign table
+
+To reproduce just the [Reassign table](../README.md#where-the-reassign-curve-doubles-back)
+from a fresh checkout, run
+
+```bash
+python -m scripts.figures.reassign_evidence
+```
+
+The [generator](../scripts/figures/reassign_evidence.py) replays seeds 0–29
+at λ = 0.80, 0.50 and 0.20 with 8 robots, a service time of 60 steps, Home
+and prediction off. These 90 missions come from the main experiment.
+If the original sweep is present, the generator checks each replay against
+the corresponding task count, total completion time, fleet travel and
+mission end time in `results/tradeoff_21/runs.csv`.
+
+Final returns count each robot's moves after its last task, excluding
+time spent waiting. Discovery and completion times are measured from
+departure. The time from discovery to completion includes travel,
+waiting and service. We average task times within each mission first,
+then give each scenario equal weight.
+
+The main figure command also builds the [CSV](../results/final/03_reassign_evidence.csv)
+and [LaTeX table](../results/final/03_reassign_evidence.tex). The CSV keeps
+the unrounded means. The table rounds to one decimal place.
 
 ### Supplementary figures
 

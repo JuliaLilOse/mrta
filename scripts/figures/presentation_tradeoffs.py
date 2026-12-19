@@ -15,6 +15,7 @@ from scripts.figures.algorithm_tradeoffs import (
 )
 from scripts.figures.budget_style import save_figure
 from scripts.figures.budget_tradeoff import summarize_runs
+from scripts.figures.reassign_evidence import build_reassign_evidence
 
 FINAL = ROOT / 'results/final'
 NAMES = {**ALGORITHM_NAMES, 'greedy_ls': 'Local Search'}
@@ -180,6 +181,7 @@ def main():
     FINAL.mkdir(parents=True, exist_ok=True)
     draw_nine_panels(points, settings, FINAL)
     draw_five_algorithms(points, settings, FINAL)
+    build_reassign_evidence(FINAL)
     points.to_csv(FINAL / 'tradeoff_values.csv', index=False)
     runs.drop(columns='p90_completion').to_csv(OUTPUT / 'matched_runs.csv', index=False)
     (OUTPUT / 'study.json').write_text(json.dumps(settings, indent=2) + '\n')
