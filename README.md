@@ -32,7 +32,7 @@ Run the tests with `python -m pytest -q`.
 
 - [Simulator model](docs/model.md) covers the objective, planners, prediction and idle policies.
 - [Experiments](docs/experiments.md) describes the study and how to reproduce the figures.
-- [Experimental results](docs/experiments.md#experimental-results) include the Reassign, deployment and collaboration tables.
+- [Experimental results](docs/experiments.md#experimental-results) include CSVs and reproduction commands for Reassign and Local Search.
 - [Statistics](docs/statistics.md) defines the metrics and paired comparisons.
 
 ### Completion time and fleet travel
