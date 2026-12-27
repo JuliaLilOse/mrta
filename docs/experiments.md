@@ -2,6 +2,12 @@
 
 [README](../README.md) · [Model](model.md) · [Statistics](statistics.md)
 
+## Experimental results
+
+- Reassign travel and completion times · [CSV](../results/final/03_reassign_evidence.csv) · [LaTeX](../results/final/03_reassign_evidence.tex)
+- Initial robot deployment · [CSV](../results/final/04_initial_deployment.csv) · [LaTeX](../results/final/04_initial_deployment.tex)
+- Robot collaboration · [CSV](../results/final/05_collaboration.csv) · [LaTeX](../results/final/05_collaboration.tex)
+
 ## Experimental setup
 
 - **Environment** — 8 robots, one depot and 30 high-level tasks on an open
@@ -57,7 +63,7 @@ the README previews, copy both PNGs to `docs/figures/`.
 
 ### Reassign table
 
-To reproduce just the [Reassign table](../README.md#where-the-reassign-curve-doubles-back)
+To reproduce just the [Reassign table](#experimental-results)
 from a fresh checkout, run
 
 ```bash
