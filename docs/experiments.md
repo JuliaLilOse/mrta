@@ -27,7 +27,7 @@ From λ = 0.50 to 0.20, robots discover low-level tasks 19.5 steps earlier
 on average. Shorter final trips back to the depot account for 67.0 of the
 109.7 moves saved. Differences use the unrounded means.
 
-[Reassign data (CSV)](https://github.com/JuliaLilOse/mrta/blob/main/results/final/03_reassign_evidence.csv)
+[Reassign data (CSV)](../results/final/03_reassign_evidence.csv)
 
 ### Initial robot deployment
 
@@ -43,7 +43,7 @@ With prediction off, the mean is the same for all three service times.
 | 0.95 | 1.60 | 3.90 | 7.70 | 8.00 |
 | 0.99 | 1.07 | 1.73 | 3.30 | 5.47 |
 
-[Initial deployment data (CSV)](https://github.com/JuliaLilOse/mrta/blob/main/results/final/04_initial_deployment.csv)
+[Initial deployment data (CSV)](../results/final/04_initial_deployment.csv)
 
 ### Robot collaboration
 
@@ -62,7 +62,7 @@ the one that discovered them.
 | Fleet travel (moves) | 1163.2 | 1106.6 |
 
 See the [collaboration definitions](statistics.md#collaboration) and
-[collaboration data (CSV)](https://github.com/JuliaLilOse/mrta/blob/main/results/final/05_collaboration.csv).
+[collaboration data (CSV)](../results/final/05_collaboration.csv).
 
 ## Experimental setup
 
@@ -163,6 +163,26 @@ then give each scenario equal weight.
 
 The main figure command also builds `results/final/03_reassign_evidence.csv`.
 The CSV keeps the unrounded means. The table rounds to one decimal place.
+
+### Local Search tables
+
+To regenerate both tables from a fresh checkout, run
+
+```bash
+python -m scripts.figures.local_search_evidence
+```
+
+The [generator](../scripts/figures/local_search_evidence.py) replays 1,080
+Local Search missions with Home, eight robots and 30 high-level tasks.
+It uses seeds 0–29, three service times, the six detailed travel weights
+and prediction off and on. The main figure command also runs this step.
+
+- `results/final/04_initial_deployment` counts nonempty tours before departure.
+  The table combines the three identical means without prediction.
+- `results/final/05_collaboration` compares the same 30 scenarios with and
+  without prediction at λ = 0.80 and a service time of 60 steps. Robots
+  completing tasks are counted once per mission. The [collaboration rates](statistics.md#collaboration)
+  are computed within each mission and then averaged as percentages.
 
 ### Supplementary figures
 

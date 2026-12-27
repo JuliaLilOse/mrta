@@ -15,6 +15,7 @@ from scripts.figures.algorithm_tradeoffs import (
 )
 from scripts.figures.budget_style import save_figure
 from scripts.figures.budget_tradeoff import summarize_runs
+from scripts.figures.local_search_evidence import build_local_search_evidence
 from scripts.figures.mission_collaboration import build_mission_collaboration
 from scripts.figures.reassign_evidence import build_reassign_evidence
 
@@ -190,6 +191,7 @@ def main():
     draw_six_configurations(points, settings, FINAL)
     build_mission_collaboration(FINAL)
     build_reassign_evidence(FINAL)
+    build_local_search_evidence(FINAL)
     points.to_csv(FINAL / 'tradeoff_values.csv', index=False)
     runs.drop(columns='p90_completion').to_csv(OUTPUT / 'matched_runs.csv', index=False)
     (OUTPUT / 'study.json').write_text(json.dumps(settings, indent=2) + '\n')
