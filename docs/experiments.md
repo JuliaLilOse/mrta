@@ -102,3 +102,25 @@ python -m scripts.analysis.research_summary
 The [paired comparisons](statistics.md#paired-comparisons) and summaries
 use 5,400 runs with prediction off, including the 3,780 detailed runs.
 The script writes four CSVs to `results/supplementary/final/research/`.
+
+### Local Search tables
+
+To regenerate both tables from a fresh checkout, run
+
+```bash
+python -m scripts.figures.local_search_evidence
+```
+
+The [generator](../scripts/figures/local_search_evidence.py) replays 1,080
+Local Search missions with Home, eight robots and 30 high-level tasks.
+It uses seeds 0–29, three service times, the six detailed travel weights
+and prediction off and on. The main figure command also runs this step.
+
+- `results/final/04_initial_deployment` counts nonempty tours before departure.
+  The LaTeX table combines the three identical means without prediction.
+- `results/final/05_collaboration` compares the same 30 scenarios with and
+  without prediction at λ = 0.80 and a service time of 60 steps. Robots
+  completing tasks are counted once per mission. The [collaboration rates](statistics.md#collaboration)
+  are computed within each mission and then averaged as percentages.
+
+Each table has a CSV of unrounded means and a LaTeX file ready for `\input`.

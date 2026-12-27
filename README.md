@@ -61,3 +61,37 @@ on average. Shorter final trips back to the depot account for 67.0 of the
 [CSV](results/final/03_reassign_evidence.csv) ·
 [LaTeX table](results/final/03_reassign_evidence.tex) ·
 [Reproduce the table](docs/experiments.md#reassign-table)
+
+### Initial deployment with Local Search
+
+Mean number of robots assigned tasks before departure with Home, averaged over 30 scenarios. Without prediction the mean is identical at all three service times.
+
+| λ | Prediction off | On, 0 steps | On, 20 steps | On, 60 steps |
+|---|---:|---:|---:|---:|
+| 0.00 | 8.00 | 8.00 | 8.00 | 8.00 |
+| 0.50 | 5.13 | 8.00 | 8.00 | 8.00 |
+| 0.80 | 2.93 | 7.93 | 8.00 | 8.00 |
+| 0.90 | 2.17 | 5.87 | 8.00 | 8.00 |
+| 0.95 | 1.60 | 3.90 | 7.70 | 8.00 |
+| 0.99 | 1.07 | 1.73 | 3.30 | 5.47 |
+
+[CSV](results/final/04_initial_deployment.csv) ·
+[LaTeX table](results/final/04_initial_deployment.tex) ·
+[Reproduce both tables](docs/experiments.md#local-search-tables)
+
+### Collaboration with Local Search
+
+Means over the same 30 scenarios with Home at λ = 0.80 and a service time of 60 steps.
+
+| Measure | Prediction off | Prediction on |
+|---|---:|---:|
+| Robots initially assigned | 2.93 | 8.00 |
+| Robots completing tasks | 8.00 | 8.00 |
+| Cross-robot pickups (%) | 76.1 | 45.6 |
+| Shared clusters (%) | 72.5 | 62.1 |
+| Mean completion time (steps) | 278.1 | 264.4 |
+| Fleet travel (moves) | 1163.2 | 1106.6 |
+
+[CSV](results/final/05_collaboration.csv) ·
+[LaTeX table](results/final/05_collaboration.tex) ·
+[Reproduce both tables](docs/experiments.md#local-search-tables)
