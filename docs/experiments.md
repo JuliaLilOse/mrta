@@ -2,19 +2,81 @@
 
 [README](../README.md) · [Model](model.md) · [Statistics](statistics.md)
 
+## Experimental results
+
+All three tables show means over the same 30 scenarios with 8 robots,
+30 high-level tasks and the Home policy.
+
+### Where the Reassign curve doubles back
+
+With prediction off and a service time of 60 steps, fleet travel increases
+as λ drops from 0.80 to 0.50. Lowering λ again to 0.20 reduces both travel
+and mean task completion time.
+
+| Mean per mission | λ = 0.80 | λ = 0.50 | λ = 0.20 |
+|---|---:|---:|---:|
+| Travel before final returns (moves) | 923.0 | 989.3 | 946.6 |
+| Final returns to the depot (moves) | 272.3 | 405.9 | 339.0 |
+| **Total fleet travel (moves)** | **1195.3** | **1395.3** | **1285.6** |
+| Low-level task discovery (steps) | 108.5 | 63.4 | 43.8 |
+| Discovery to completion (steps) | 284.3 | 302.3 | 312.6 |
+| Low-level task completion (steps) | 392.8 | 365.7 | 356.5 |
+| **Task completion across all tasks (steps)** | **303.9** | **270.2** | **258.0** |
+
+From λ = 0.50 to 0.20, robots discover low-level tasks 19.5 steps earlier
+on average. Shorter final trips back to the depot account for 67.0 of the
+109.7 moves saved. Differences use the unrounded means.
+
+[Reassign data (CSV)](https://github.com/JuliaLilOse/mrta/blob/main/results/final/03_reassign_evidence.csv)
+
+### Initial robot deployment
+
+How many robots does Local Search assign tasks to before departure?
+With prediction off, the mean is the same for all three service times.
+
+| λ | Prediction off | Prediction on, 0 steps | Prediction on, 20 steps | Prediction on, 60 steps |
+|---:|---:|---:|---:|---:|
+| 0.00 | 8.00 | 8.00 | 8.00 | 8.00 |
+| 0.50 | 5.13 | 8.00 | 8.00 | 8.00 |
+| 0.80 | 2.93 | 7.93 | 8.00 | 8.00 |
+| 0.90 | 2.17 | 5.87 | 8.00 | 8.00 |
+| 0.95 | 1.60 | 3.90 | 7.70 | 8.00 |
+| 0.99 | 1.07 | 1.73 | 3.30 | 5.47 |
+
+[Initial deployment data (CSV)](https://github.com/JuliaLilOse/mrta/blob/main/results/final/04_initial_deployment.csv)
+
+### Robot collaboration
+
+At λ = 0.80 and a service time of 60 steps, all 8 robots eventually
+complete tasks with Local Search. With prediction off, fewer robots start
+with tasks and a larger share of low-level tasks go to a robot other than
+the one that discovered them.
+
+| Mean per mission | Prediction off | Prediction on |
+|---|---:|---:|
+| Robots initially assigned tasks | 2.93 | 8.00 |
+| Robots completing tasks | 8.00 | 8.00 |
+| Cross-robot pickup rate | 76.1% | 45.6% |
+| Shared-cluster rate | 72.5% | 62.1% |
+| Task completion time (steps) | 278.1 | 264.4 |
+| Fleet travel (moves) | 1163.2 | 1106.6 |
+
+See the [collaboration definitions](statistics.md#collaboration) and
+[collaboration data (CSV)](https://github.com/JuliaLilOse/mrta/blob/main/results/final/05_collaboration.csv).
+
 ## Experimental setup
 
 - **Environment** — 8 robots, one depot and 30 high-level tasks on an open
   80 × 40 grid. Each task has a 60% chance of revealing 1–6 low-level tasks
   within six moves.
 - **Service times** — 0, 20 or 60 steps per low-level task.
-- **Travel weights** — $\lambda$ runs from 0 to 0.95 in steps of 0.05,
+- **Travel weights** — λ runs from 0 to 0.95 in steps of 0.05,
   with one additional value at 0.99.
 - **Scenarios** — the same 30 seeds (0–29) for every setting, with a
   10,000-step limit per mission.
 
 Greedy, Reassign and Local Search each use all three [idle policies](model.md#idle-policies)
-with prediction off and on. Both pseudo-depot policies use $\alpha=0.5$.
+with prediction off and on. Both pseudo-depot policies use α = 0.5.
 Offline Greedy and Offline Local Search use Home with prediction off and on.
 
 Together these give **41,580 missions** across 22 configurations, 30 seeds,
@@ -79,7 +141,7 @@ previews, copy the main figure PNGs to `docs/figures/`.
 
 ### Reassign table
 
-To reproduce just the [Reassign table](../README.md#where-the-reassign-curve-doubles-back)
+To reproduce just the [Reassign table](#where-the-reassign-curve-doubles-back)
 from a fresh checkout, run
 
 ```bash
@@ -99,9 +161,8 @@ departure. The time from discovery to completion includes travel,
 waiting and service. We average task times within each mission first,
 then give each scenario equal weight.
 
-The main figure command also builds the [CSV](../results/final/03_reassign_evidence.csv)
-and [LaTeX table](../results/final/03_reassign_evidence.tex). The CSV keeps
-the unrounded means. The table rounds to one decimal place.
+The main figure command also builds `results/final/03_reassign_evidence.csv`.
+The CSV keeps the unrounded means. The table rounds to one decimal place.
 
 ### Supplementary figures
 
