@@ -23,28 +23,16 @@ PREDICTION_COLORS = {
     'offline_greedy': '#AA7800',
     'offline_ls': '#1754AF',
 }
-STYLES = {'home': '-', 'pseudo_depot': '--', 'pseudo_depot_used': ':'}
-POLICY_HATCHES = {'home': '', 'pseudo_depot': '///', 'pseudo_depot_used': '...'}
-MARKERS = {'greedy': 'o', 'greedy_reassign': 's', 'greedy_ls': '^', 'offline_greedy': 'D', 'offline_ls': 'v'}
-
-
-def configuration_name(algorithm, idle):
-    return f'{ALGORITHM_NAMES[algorithm]} + {POLICY_NAMES[idle]}'
-
-
-ALL_SERIES = [(a, i, configuration_name(a, i), ALGORITHM_COLORS[a], STYLES[i], MARKERS[a])
-              for a in ALGORITHM_NAMES for i in POLICY_NAMES]
-
+ALL_SERIES = [(algorithm, idle) for algorithm in ALGORITHM_NAMES for idle in POLICY_NAMES]
 ROOT = Path(__file__).resolve().parents[2]
 BUDGET_FOLDER = 'budget_comparisons'
 
 
 def series_for(pairs):
-    lookup = {s[:2]: s for s in ALL_SERIES}
-    try:
-        return [lookup[tuple(pair)] for pair in pairs]
-    except KeyError as exc:
-        raise ValueError(f'Unknown algorithm/policy combination: {exc.args[0]}') from exc
+    """Validate the selected algorithm and idle-policy pairs."""
+    for pair in pairs:
+        if tuple(pair) not in ALL_SERIES:
+            raise ValueError(f'Unknown algorithm/policy combination: {pair}')
 
 
 @dataclass
@@ -138,13 +126,12 @@ def study_definition(study=None, out=None, robots=None, services=None, lambdas=N
     outputs |= {result.final / n for n in [
         'boxplot_values.csv', 'collaboration_values.csv', 'ranked_robot_travel_values.csv',
         'ranked_robot_task_values.csv', 'task_bar_collaboration_values.csv',
-        'service_comparison_metrics.csv', 'paired_service_changes.csv', 'paired_service_summary.csv',
-        'manifest.json', 'README.md']}
+        'service_comparison_metrics.csv', 'paired_service_changes.csv', 'paired_service_summary.csv']}
     if result.budget_tradeoff_source is None:
         outputs.add(result.final / 'tradeoff_values.csv')
     else:
         outputs |= {result.final / BUDGET_FOLDER / n for n in
-                    ['tradeoff_values.csv', 'tradeoff_budget_rankings.csv', 'tradeoff_budget_rankings.md']}
+                    ['tradeoff_values.csv', 'tradeoff_budget_rankings.csv']}
     if sources & outputs:
         raise ValueError('Output paths overlap source records; choose another --out directory')
     return result

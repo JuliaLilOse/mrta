@@ -1,4 +1,5 @@
 """Replay the detailed Local Search study with Home and prediction off/on."""
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from itertools import product
 from pathlib import Path
@@ -11,6 +12,16 @@ FINAL = Path(__file__).resolve().parents[2] / 'results/final'
 DEPLOYMENT = '04_initial_deployment'
 COLLABORATION = '05_collaboration'
 SERVICES = (0, 20, 60)
+
+
+def workload_shares(result):
+    """Return each robot's workload and cross-robot pickups as percentages of all tasks."""
+    tasks = Counter(result.served_by.values())
+    pickups = Counter(result.served_by[task] for task, finder in result.discovered_by.items()
+                      if result.served_by[task] != finder)
+    robots = sorted(range(len(result.tour_lengths)), key=lambda i: (-tasks[i], i))
+    return [(100 * tasks[i] / result.served, 100 * pickups[i] / result.served)
+            for i in robots]
 
 
 def mission(settings):
@@ -26,6 +37,7 @@ def mission(settings):
     return dict(seed=seed, service_time=service, lam=lam, prediction=predictive,
                 initially_assigned=sum(bool(tour) for tour in result.plans[0][1]),
                 robots_serving=len(set(result.served_by.values())),
+                workload=workload_shares(result),
                 pickup_pct=100 * result.handoffs / len(result.discovered_by),
                 shared_pct=100 * shared / len(eligible),
                 mean_task_completion=result.mean_completion_time,
@@ -90,7 +102,7 @@ def collaboration_table(values):
 
 def write_tables(missions, out):
     groups = missions.groupby(['lam', 'prediction', 'service_time'])
-    values = groups.mean().drop(columns='seed')
+    values = groups.mean(numeric_only=True).drop(columns='seed')
     values.insert(0, 'n', groups.size())
     values = values.reset_index()
     deployment = values[['lam', 'prediction', 'service_time', 'n', 'initially_assigned']]
@@ -104,7 +116,14 @@ def write_tables(missions, out):
 
 
 def build_local_search_evidence(out=FINAL):
-    write_tables(replay(), out)
+    # Keep Matplotlib out of the simulation workers.
+    from scripts.figures.local_search_deployment import deployment_values, draw_deployment
+
+    missions = replay()
+    write_tables(missions, out)
+    values = deployment_values(missions)
+    values.to_csv(out / 'deployment_values.csv', index=False)
+    draw_deployment(values, out)
 
 
 if __name__ == '__main__':

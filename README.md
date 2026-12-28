@@ -28,21 +28,20 @@ python -m scripts.gui
 
 Run the tests with `python -m pytest -q`.
 
-## Explore the study
+## Paper figures
 
-- [Simulator model](docs/model.md) covers the objective, planners, prediction and idle policies.
-- [Experiments](docs/experiments.md) describes the study and how to reproduce the figures.
-- [Experimental results](docs/experiments.md#experimental-results) include CSVs and reproduction commands for Reassign and Local Search.
-- [Statistics](docs/statistics.md) defines the metrics and paired comparisons.
+1. [Improving Local Search](docs/figures/01_local_search_tradeoffs.png)
+2. [Robot deployment and task distribution](docs/figures/02_local_search_deployment.png)
+3. [Greedy, Reassign and Local Search](docs/figures/03_online_planners.png)
 
-### Completion time and fleet travel
+Rebuild all three PNGs from the saved results in `results/final/`.
 
-- [Five algorithms without prediction](docs/figures/01_tradeoff_five_algorithms.png)
-- [Six configurations with and without prediction](docs/figures/01_tradeoff_six_configurations.png)
-- [Effects of prediction and staging](docs/figures/01_tradeoff_offline_baselines_slide.png)
+```bash
+python -m scripts.figures
+```
 
-### Mission collaboration
+## Study details
 
-- [Local Search Mission Collaboration](docs/figures/02_mission_collaboration_local_search.png)
-- [Greedy Mission Collaboration](docs/figures/02_mission_collaboration_greedy.png)
-- [Reassign Mission Collaboration](docs/figures/02_mission_collaboration_reassign.png)
+- [Simulator model](docs/model.md)
+- [Experiments and results](docs/experiments.md)
+- [Metrics and paired comparisons](docs/statistics.md)

@@ -1,4 +1,4 @@
-"""Study selection, data recovery, figure exports and collection checkpoints."""
+"""Study selection, data recovery, summary exports and collection checkpoints."""
 import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +11,8 @@ import pytest
 from scripts import collect
 from scripts.data.prepare import load, prepare
 from scripts.data.study_config import KEYS, ROOT, study_definition
-from scripts.figures.plot import FIGURES, ORIGINAL_BOXPLOTS, plot
+from scripts.data.tradeoffs import FINAL, SWEEP, summarize_runs
+from scripts.results import build_summaries
 
 
 def exports(folder, *, fleets=(2,), services=(0, 3), lambdas=(0, .7), probability=1,
@@ -49,7 +50,7 @@ def native(tmp_path):
 
 @pytest.fixture
 def matched_sweep(tmp_path):
-    """Mirror the five collections shared by the main and supplementary figures."""
+    """Mirror the five collections shared by the paper and supplementary summaries."""
     source = tmp_path / 'algorithm_tradeoffs'
     source.mkdir()
     online = [(algo, idle, alpha)
@@ -162,7 +163,7 @@ def test_study_json_rejects_unknown_settings_and_output_collisions(tmp_path, set
         study_definition(definition)
 
 
-def test_prepared_records_are_checked_before_plotting(native):
+def test_prepared_records_are_checked_before_analysis(native):
     study = study_definition(native)
     prepare(study=study)
     with (study.prepared / 'robots.csv').open('a') as file:
@@ -194,71 +195,89 @@ def test_recovery_reproduces_tasks_without_overwriting_partial_export(native, mo
     assert task_path.read_bytes() == partial
 
 
-def test_main_and_supplementary_figures_share_a_sweep_and_write_separately():
-    from scripts.figures.presentation_tradeoffs import FINAL, OUTPUT
-
+def test_main_and_supplementary_summaries_share_a_sweep_and_write_separately():
     study = study_definition()
-    assert study.budget_tradeoff_source == OUTPUT
+    assert study.budget_tradeoff_source == SWEEP
     assert study.final == ROOT / 'results/supplementary/final'
     assert study.final != FINAL
 
 
-def test_budget_study_refreshes_existing_figures_and_writes_each_csv_once(matched_sweep, monkeypatch):
-    from matplotlib.figure import Figure
+def test_tradeoff_summary_combines_all_five_collections(matched_sweep):
+    runs, points, settings = summarize_runs(matched_sweep)
+    assert len(settings['sources']) == 5
+    raw = pd.concat(pd.read_csv(ROOT / source['runs']) for source in settings['sources'])
+    keys = ['service_time', 'algorithm', 'idle', 'predictive', 'lam']
+    expected = raw.groupby(keys).agg(
+        n=('seed', 'nunique'),
+        travel=('fleet_travel', 'mean'),
+        completion=('mean_completion_time', 'mean'),
+        p90_completion=('p90_completion', 'mean'),
+        travel_sd=('fleet_travel', 'std'),
+        completion_sd=('mean_completion_time', 'std'),
+    )
+    assert len(runs) == len(raw)
+    assert len(points) == 22 * len(settings['services']) * len(settings['lambdas'])
+    assert points.n.eq(2).all()
+    pd.testing.assert_frame_equal(points.set_index(keys).sort_index()[expected.columns],
+                                  expected, check_dtype=False)
 
+
+def test_tradeoff_summary_rejects_missing_p90_values(matched_sweep):
+    path = matched_sweep / 'online_predictive/runs.csv'
+    data = pd.read_csv(path)
+    data.loc[0, 'p90_completion'] = float('nan')
+    data.to_csv(path, index=False)
+    with pytest.raises(ValueError, match='p90'):
+        summarize_runs(matched_sweep)
+
+
+def test_supplementary_results_write_each_csv_once_without_figures(matched_sweep):
     study = study_definition(matched_sweep.parent / 'tradeoff_21')
     study.offline_baseline_source = matched_sweep.parent / 'offline_greedy_baseline'
+    study.budget_tradeoff_source = matched_sweep
     study.detailed_configurations = [('greedy', 'home'), ('greedy_reassign', 'pseudo_depot')]
     prepare(study=study)
-    monkeypatch.setattr(Figure, 'savefig', lambda fig, path, **kwargs: path.write_bytes(b'new'))
-    study.final.mkdir()
-    aligned = [f'07_aligned_tasks_and_travel_service_{s}_original' for s in study.services]
-    files = [study.final / f'{stem}.{ext}' for stem in [*ORIGINAL_BOXPLOTS, *aligned]
-             for ext in ('png', 'svg')]
-    for file in files:
-        file.write_bytes(b'old')
+    build_summaries(study)
 
-    plot(study.prepared, study.final, budget_tradeoff_source=matched_sweep)
-    assert all(file.read_bytes() == b'new' for file in files)
     for name in ('tradeoff_values.csv', 'tradeoff_budget_rankings.csv'):
         assert list(study.final.rglob(name)) == [study.final / 'budget_comparisons' / name]
     assert (study.final / 'ranked_robot_task_values.csv').is_file()
     assert not (study.final / 'aligned_task_travel_values.csv').exists()
+    assert not (study.final / 'manifest.json').exists()
+    assert not any(p.suffix in {'.png', '.pdf', '.svg'} for p in study.final.rglob('*'))
 
-    manifest = json.loads((study.final / 'manifest.json').read_text())
-    figure = next(row for row in manifest if row['file'] == 'budget_comparisons/01_tradeoff.png')
-    assert len(figure['sources']) == 5
-    raw = pd.concat(pd.read_csv(source['runs']) for source in figure['sources'])
-    keys = ['service_time', 'algorithm', 'idle', 'predictive', 'lam']
-    values = pd.read_csv(study.final / 'budget_comparisons/tradeoff_values.csv').set_index(keys)
+    values = pd.read_csv(study.final / 'budget_comparisons/tradeoff_values.csv')
     assert len(values) == 22 * len(study.services) * len(study.lambdas)
     assert values.n.eq(2).all()
-    expected_p90 = raw.groupby(keys).p90_completion.mean()
-    pd.testing.assert_series_equal(values.p90_completion.sort_index(), expected_p90)
 
 
-def test_no_low_level_tasks_have_undefined_rates_and_dynamic_single_panel(tmp_path):
+def test_no_low_level_tasks_have_undefined_rates(tmp_path):
     folder = exports(tmp_path / 'empty_clusters', fleets=(1,), services=(7,), lambdas=(.4,),
                      probability=0, configs=(('greedy', 'home', None),))
     study = study_definition(folder)
     runs, _, _ = prepare(study=study)
     assert runs.cross_robot_pickup_rate.isna().all()
-
-    plot(study.prepared, study.final)
-    for name in FIGURES:
-        for ext in ('png', 'svg'):
-            assert (study.final / f'{name}.{ext}').is_file()
+    build_summaries(study)
     summary = pd.read_csv(study.final / 'collaboration_values.csv').set_index('metric')
     assert summary.loc['collaboration', 'valid_scenarios'] == 0
-    assert (study.final / '07_aligned_tasks_and_travel_service_7.png').is_file()
-    manifest = json.loads((study.final / 'manifest.json').read_text())
-    assert any(row['file'] == '07_aligned_tasks_and_travel_service_7.svg' for row in manifest)
+    assert pd.isna(summary.loc['collaboration', 'mean'])
+
+
+def test_collaboration_summary_averages_per_mission_rates(native):
+    study = study_definition(native)
+    runs, _, _ = prepare(study=study)
+    build_summaries(study)
+    keys = ['service_time', 'algorithm', 'idle', 'lam']
+    rates = 100 * runs.cross_robot_pickups / (runs.known - runs.n_high)
+    expected = runs.assign(rate=rates).groupby(keys).rate.mean()
+    actual = pd.read_csv(study.final / 'collaboration_values.csv').set_index(keys)['mean']
+    pd.testing.assert_series_equal(actual.sort_index(), expected, check_names=False, check_dtype=False)
 
 
 def test_tradeoff_statistics_and_ranked_travel_match_the_runs(native):
     study = study_definition(native)
     runs, _, _ = prepare(study=study)
-    plot(study.prepared, study.final)
+    build_summaries(study)
 
     keys = ['service_time', 'algorithm', 'idle', 'lam']
     actual = pd.read_csv(study.final / 'tradeoff_values.csv').set_index(keys).sort_index()

@@ -20,28 +20,46 @@ Offline Greedy and Offline Local Search use Home with prediction off and on.
 Together these give **41,580 missions** across 22 configurations, 30 seeds,
 3 service times and 21 travel weights.
 
+## Paper figures
+
+After [setup](../README.md#setup), run this command from the repository root.
+
+```bash
+python -m scripts.figures
+```
+
+It reads [trade-off means](../results/final/tradeoff_values.csv) and
+[deployment and task shares](../results/final/deployment_values.csv) and
+writes three PNGs to `docs/figures/`. No simulations are needed.
+
+1. [Improving Local Search](figures/01_local_search_tradeoffs.png) compares
+   Offline LS, online LS and predictive LS with Home, plus online LS under
+   both pseudo-depot policies without prediction.
+2. [Robot deployment and task distribution](figures/02_local_search_deployment.png)
+   compares LS with and without prediction under Home. The black line marks
+   the initial assignment count. The full bar counts robots that completed
+   at least one task. Below, each segment shows one robot's share of all tasks.
+   Hatching marks tasks discovered by another robot.
+3. [Online planning algorithms](figures/03_online_planners.png) compares
+   Greedy, Reassign and LS under Home without prediction.
+
 ## Experimental results
 
-These CSVs report means across the same 30 scenarios with 8 robots,
-30 high-level tasks and the Home policy.
+The following tables average the same 30 scenarios under Home.
 
 - [Reassign travel and completion times](../results/final/03_reassign_evidence.csv)
 - [Local Search initial deployment](../results/final/04_initial_deployment.csv)
 - [Local Search collaboration](../results/final/05_collaboration.csv) at
   λ = 0.80 and a service time of 60 steps
 
-To regenerate the CSVs, run the [Reassign](../scripts/figures/reassign_evidence.py)
-and [Local Search](../scripts/figures/local_search_evidence.py) scripts.
+To reproduce the tables independently, run
+`python -m scripts.figures.reassign_evidence` or
+`python -m scripts.figures.local_search_evidence`.
 
-```bash
-python -m scripts.figures.reassign_evidence
-python -m scripts.figures.local_search_evidence
-```
+## Reproduce the study
 
-## Reproduce the figures
-
-Follow the [setup instructions](../README.md#setup). The full set of figures
-requires five collections. If you already have them, [skip to plotting](#plot-the-figures).
+To regenerate the underlying data, collect the five sets of runs below.
+If you already have them, [skip to plotting](#plot-the-figures).
 
 ### Collect the runs
 
@@ -63,55 +81,28 @@ code and settings. Only `--jobs` may change.
 
 ### Plot the figures
 
-```bash
-python -m scripts.figures.presentation_tradeoffs
-```
-
-All three trade-off figures show service times of 0, 20 and 60 steps.
-
-- The five-algorithm figure uses Home with prediction off.
-- The [six-configuration figure](figures/01_tradeoff_six_configurations.png)
-  uses Home throughout. It shows Local Search and Reassign with and without
-  prediction, Greedy with prediction and Offline Local Search without prediction.
-- The nine-panel figure compares Home and Pseudo-depot with prediction off
-  and on against offline baselines that use Home.
-
-The three mission collaboration figures show Local Search, Greedy and
-Reassign with Home and prediction off. Each column shows a service time,
-and each bar averages 30 missions at one of the six travel weights in the
-[study settings](../studies/current.json).
-
-Within each mission, we rank robots by tasks completed, breaking ties by
-robot ID. The travel bars use the same ranks. Hatching marks low-level
-tasks completed by another robot. The labels show the mean
-[pickup rate](statistics.md#collaboration) above the task bars and the
-mean number of robots completing at least one task above the travel bars.
-
-All six figures are saved as PNG and SVG in `results/final/` alongside
-`tradeoff_values.csv` and `mission_collaboration_values.csv`. The collaboration
-figures also include PDF versions. To rebuild just these three
-figures from `results/tradeoff_21/`, run
-`python -m scripts.figures.mission_collaboration`. To refresh the README
-previews, copy the main figure PNGs to `docs/figures/`.
-
-### Supplementary figures
+After collecting the runs, refresh the paper results with one command.
 
 ```bash
-python -m scripts.results
+python -m scripts.figures --refresh
 ```
 
-The supplementary figures reuse the same runs. The [study settings](../studies/current.json)
-select 3,780 runs for detailed task, travel and collaboration plots.
-Outputs go to `results/supplementary/final/`.
+This checks the five collections, recomputes the trade-off means and
+replays the Local Search and Reassign cases used in the tables. It updates
+the three PNGs in `docs/figures/` and saves the tables, plot data and vector
+copies of the figures in `results/final/`.
 
 ### Research summaries
 
-After building the supplementary figures, run
+For additional numerical comparisons, run
 
 ```bash
+python -m scripts.results
 python -m scripts.analysis.research_summary
 ```
 
-The [paired comparisons](statistics.md#paired-comparisons) and summaries
-use 5,400 runs with prediction off, including the 3,780 detailed runs.
-The script writes four CSVs to `results/supplementary/final/research/`.
+The first command prepares the records selected by the
+[study settings](../studies/current.json) and writes CSV summaries in
+`results/supplementary/final/`. The second writes four CSVs in its
+`research/` subdirectory. The [paired comparisons](statistics.md#paired-comparisons)
+use 5,400 missions with prediction off, including 3,780 with detailed records.

@@ -48,12 +48,16 @@ time in the original units. All shared-cluster changes use percentage points.
 The summaries use 5,000 bootstrap samples of scenarios to estimate a 95%
 percentile confidence interval for each mean.
 
-## Reading the trade-off figures
+## Reading the paper figures
 
-The horizontal axis shows mean fleet travel. The vertical axis shows mean
-task completion time on a log scale. Lines connect successive $\lambda$
-values. Solid lines show prediction off and dashed lines show prediction on.
+[Figures 1 and 3](experiments.md#paper-figures) plot mean completion time
+against mean fleet travel on linear axes. Lines connect the 21 values of
+λ in decreasing order, so travel can reverse direction. Insets show the
+lowest completion times. Circles mark the minima for online LS with Home
+in Figure 1 and each planner in Figure 3.
 
-The six-configuration figure shows only the curves. In the five-algorithm
-and nine-panel figures, whiskers show one sample standard deviation
-across scenarios.
+In Figure 2, robots are ordered within each mission by the number of tasks
+completed, breaking ties by robot ID. We average the shares at each position
+over 30 missions. Both the solid and hatched portions use **all completed
+tasks** as the denominator. The [pickup rate](#collaboration) uses only
+low-level tasks.

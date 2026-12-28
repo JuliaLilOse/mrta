@@ -1,1 +1,1 @@
-"""Plotting tools for the main and supplementary figures."""
+"""Figures and supporting tables for the three paper comparisons."""
