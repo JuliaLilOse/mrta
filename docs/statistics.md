@@ -50,13 +50,13 @@ percentile confidence interval for each mean.
 
 ## Reading the paper figures
 
-[Figures 1 and 3](experiments.md#paper-figures) plot mean completion time
+[Figures 2 and 4](experiments.md#paper-figures) plot mean completion time
 against mean fleet travel on linear axes. Lines connect the 21 values of
 λ in decreasing order, so travel can reverse direction. Insets show the
 lowest completion times. Circles mark the minima for online LS with Home
-in Figure 1 and each planner in Figure 3.
+in Figure 2 and each planner in Figure 4.
 
-In Figure 2, robots are ordered within each mission by the number of tasks
+In Figure 3, robots are ordered within each mission by the number of tasks
 completed, breaking ties by robot ID. We average the shares at each position
 over 30 missions. Both the solid and hatched portions use **all completed
 tasks** as the denominator. The [pickup rate](#collaboration) uses only

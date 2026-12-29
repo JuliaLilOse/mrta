@@ -30,17 +30,23 @@ python -m scripts.figures
 
 It reads [trade-off means](../results/final/tradeoff_values.csv) and
 [deployment and task shares](../results/final/deployment_values.csv) and
-writes three PNGs to `docs/figures/`. No simulations are needed.
+rebuilds Figures 2–4 as PNGs in `docs/figures/`. No simulations are needed.
+Each results figure fits one paper column, with service times of 0, 20 and 60
+steps from top to bottom. Figure 1 is a separately prepared timeline.
 
-1. [Improving Local Search](figures/01_local_search_tradeoffs.png) compares
+1. [Illustrative example of replanning](figures/MRTA-five-planner-timeline.svg)
+   shows all five planning methods in scenario 5, with four robots, 15
+   high-level tasks, λ = 0.8 and a service time of 10 steps.
+2. [Local Search performance](figures/01_local_search_tradeoffs.png) compares
    Offline LS, online LS and predictive LS with Home, plus online LS under
    both pseudo-depot policies without prediction.
-2. [Robot deployment and task distribution](figures/02_local_search_deployment.png)
-   compares LS with and without prediction under Home. The black line marks
-   the initial assignment count. The full bar counts robots that completed
-   at least one task. Below, each segment shows one robot's share of all tasks.
+3. [Robot deployment and collaboration](figures/02_local_search_deployment.png)
+   compares LS with and without prediction under Home. For each service time,
+   the upper plot shows the number of robots initially assigned tasks (black
+   line) and the number completing at least one task (full bar). In the lower
+   plot, each segment shows the mean share of all tasks at a given workload rank.
    Hatching marks tasks discovered by another robot.
-3. [Online planning algorithms](figures/03_online_planners.png) compares
+4. [Comparison of online planning algorithms](figures/03_online_planners.png) compares
    Greedy, Reassign and LS under Home without prediction.
 
 ## Experimental results

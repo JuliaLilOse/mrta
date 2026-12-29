@@ -1,4 +1,4 @@
-"""Linear trade-offs with zoomed minima for the two-column results section."""
+"""Single-column trade-off figures with zoomed minima for each service time."""
 from dataclasses import dataclass
 
 import matplotlib
@@ -68,7 +68,7 @@ def add_zoom(ax, limits, position):
     x, y, xticks, yticks = limits
     zoom = ax.inset_axes(position, zorder=20)
     zoom.set(xticks=xticks, yticks=yticks, xlim=x, ylim=y)
-    zoom.tick_params(labelsize=7, length=1.75, pad=2.1, width=.46, colors=AXIS)
+    zoom.tick_params(labelsize=7.2, length=1.75, pad=2.1, width=.46, colors=AXIS)
     zoom.set_axisbelow(True)
     zoom.grid(axis='y', color='#e1e5e9', lw=.34)
     for tick in zoom.get_xticklabels() + zoom.get_yticklabels():
@@ -117,15 +117,15 @@ def draw_panel(ax, panel, service, *, local_search):
     return dashed
 
 
-def draw_row(points, out, stem, formats, *, local_search):
-    fig, axes = paper_panels(TIME_TICKS, ['Mean completion time (steps)'], 'Mean fleet travel (moves)')
+def draw_tradeoff_figure(points, out, stem, formats, *, local_search):
+    fig, panels = paper_panels(TIME_TICKS, ['Mean completion time (steps)'], 'Mean fleet travel (moves)')
     dashed = []
-    for ax, service in zip(axes[0], TIME_TICKS):
+    for service, (ax,) in zip(TIME_TICKS, panels):
         panel = points[points.service_time == service]
         dashed.extend(draw_panel(ax, panel, service, local_search=local_search))
 
     curves = LS_CURVES if local_search else PLANNERS
-    handles = [Line2D([], [], lw=1.4, **curve.style()) for curve in curves]
+    handles = [Line2D([], [], lw=1.16, **curve.style()) for curve in curves]
     fig.canvas.draw()
     for line, pattern in dashed:
         fit_line_dashes(line, *pattern)
@@ -136,5 +136,5 @@ def draw_row(points, out, stem, formats, *, local_search):
 @matplotlib.rc_context(STYLE)
 def draw_paper_tradeoffs(points, out, formats=FORMATS):
     out.mkdir(parents=True, exist_ok=True)
-    draw_row(points, out, '01_local_search_tradeoffs', formats, local_search=True)
-    draw_row(points, out, '03_online_planners', formats, local_search=False)
+    draw_tradeoff_figure(points, out, '01_local_search_tradeoffs', formats, local_search=True)
+    draw_tradeoff_figure(points, out, '03_online_planners', formats, local_search=False)

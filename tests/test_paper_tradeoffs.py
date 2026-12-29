@@ -62,8 +62,15 @@ def test_paper_curves_and_minima(monkeypatch, tmp_path):
     ]:
         fig = saved[f'{stem}.png']
         assert saved[f'{stem}.pdf'] is saved[f'{stem}.svg'] is fig
-        assert {text.get_text() for text in fig.legends[0].get_texts()} == set(configs)
+        assert fig.get_figwidth() < fig.get_figheight()
+        labels = [text.get_text() for legend in fig.legends for text in legend.get_texts()]
+        assert labels == list(configs)
+        assert all(len(legend.get_texts()) <= 3 for legend in fig.legends)
+        assert [t.get_text() for t in fig.texts if t.get_rotation() == 90] == ['Mean completion time (steps)']
+        for upper, lower in zip(fig.axes, fig.axes[1:]):
+            assert upper.get_position().y0 > lower.get_position().y1
         for ax, service in zip(fig.axes, (0, 20, 60), strict=True):
+            assert ax.get_title().endswith(f'Service time {service}')
             panel = points[points.service_time == service].sort_values('lam', ascending=False)
             curves = {key: tuple(zip(group.travel, group.completion))
                       for key, group in panel.groupby(['algorithm', 'idle', 'predictive'])}

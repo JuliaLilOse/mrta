@@ -1,9 +1,15 @@
-# Planning for Tasks Discovered During a Mission
+# Adapting to Hidden Work in Multi-Robot Task Allocation
 
-A fleet of robots leaves a common depot to visit known high-level tasks.
-Each visit can reveal nearby low-level tasks. This simulator compares how
-Greedy, Reassign and Local Search update robot tours and how those decisions
-affect task completion times and fleet travel.
+A fleet of robots starts at a common depot to visit known high-level tasks.
+Completing a high-level task can reveal a cluster of nearby low-level tasks
+that robots can collaborate to complete. This simulator compares Greedy,
+Reassign and Local Search with Offline Greedy and Offline Local Search, and
+examines how prediction and pseudo-depots affect the trade-off between mean
+task completion time and total fleet travel.
+
+The study covers 41,580 simulated missions across 22 planning configurations.
+
+![Illustrative example of replanning with all five planning methods](docs/figures/MRTA-five-planner-timeline.svg)
 
 ## Setup
 
@@ -30,11 +36,12 @@ Run the tests with `python -m pytest -q`.
 
 ## Paper figures
 
-1. [Improving Local Search](docs/figures/01_local_search_tradeoffs.png)
-2. [Robot deployment and task distribution](docs/figures/02_local_search_deployment.png)
-3. [Greedy, Reassign and Local Search](docs/figures/03_online_planners.png)
+1. [Illustrative example of replanning](docs/figures/MRTA-five-planner-timeline.svg)
+2. [Local Search performance](docs/figures/01_local_search_tradeoffs.png)
+3. [Robot deployment and collaboration](docs/figures/02_local_search_deployment.png)
+4. [Comparison of online planning algorithms](docs/figures/03_online_planners.png)
 
-Rebuild all three PNGs from the saved results in `results/final/`.
+Rebuild the three results figures (Figures 2–4) from the saved results in `results/final/`.
 
 ```bash
 python -m scripts.figures

@@ -38,11 +38,17 @@ def test_deployment_figure_uses_same_missions_as_tables(monkeypatch, tmp_path):
     assert set(saved) == {f'02_local_search_deployment.{ext}' for ext in ('png', 'svg', 'pdf')}
     fig = saved['02_local_search_deployment.pdf']
     assert len(fig.axes) == 6
-    robots, tasks = fig.axes[0], fig.axes[3]
-    assert [line.get_ydata()[0] for line in robots.lines] == [1, 2] * len(LAMBDAS)
-    assert [p.get_height() for p in robots.patches[::2]] == [2, 2] * len(LAMBDAS)
-    assert [p.get_height() for p in tasks.patches if p.get_hatch()] == [15, 15] * len(LAMBDAS)
-    assert [line.get_ydata()[0] for line in tasks.lines] == [70, 70] * len(LAMBDAS)
+    ylabels = [text.get_text().replace('\n', ' ') for text in fig.texts if text.get_rotation() == 90]
+    assert ylabels == ['Mean robots used', 'Task share per robot'] * 3
+    assert [len(legend.get_texts()) for legend in fig.legends] == [3, 2]
+    for service, robots, tasks in zip(evidence.SERVICES, fig.axes[::2], fig.axes[1::2], strict=True):
+        assert robots.get_title().endswith(f'Service time {service}')
+        assert robots.get_position().y0 > tasks.get_position().y1
+        assert robots.get_xlim() == tasks.get_xlim()
+        assert [line.get_ydata()[0] for line in robots.lines] == [1, 2] * len(LAMBDAS)
+        assert [p.get_height() for p in robots.patches[::2]] == [2, 2] * len(LAMBDAS)
+        assert [p.get_height() for p in tasks.patches if p.get_hatch()] == [15, 15] * len(LAMBDAS)
+        assert [line.get_ydata()[0] for line in tasks.lines] == [70, 70] * len(LAMBDAS)
     table = pd.read_csv(tmp_path / '05_collaboration.csv')
     assert 'workload' not in table
     assert table.pickup_pct.tolist() == [25, 25]

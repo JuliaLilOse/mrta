@@ -81,16 +81,14 @@ def draw_deployment(values, out, formats=FORMATS):
     services = sorted(values.service_time.unique())
     weights = sorted(values.lam.unique())
     groups = values.sort_values('rank').groupby(KEYS)
-    fig, axes = paper_panels(services, ['Mean robots used', 'Task share per robot'], 'λ')
-    for col, service in enumerate(services):
-        robots, tasks = axes[:, col]
-        robots.tick_params(axis='x', length=0)
-        robots.set_yticks([0, 2, 4, 6, 8])
-        robots.set_ylim(0, 8)
+    fig, panels = paper_panels(services, ['Mean robots\nused', 'Task share\nper robot'], 'Travel weight (λ)')
+    for service, (robots, tasks) in zip(services, panels):
+        robots.set(yticks=[0, 2, 4, 6, 8], ylim=(0, 8), xticks=[])
         tasks.set_yticks([0, 25, 50, 75, 100], ['0%', '25%', '50%', '75%', '100%'])
         tasks.set_ylim(0, 100)
         tasks.set_xticks(range(len(weights)), [f'{v:g}' for v in weights])
-        tasks.set_xlim(-.52, len(weights) - .48)
+        for ax in (robots, tasks):
+            ax.set_xlim(-.52, len(weights) - .48)
         for j, lam in enumerate(weights):
             for prediction, offset, colors in [(False, -.215, LS), (True, .215, PREDICTION)]:
                 bar = groups.get_group((service, lam, prediction))
