@@ -47,6 +47,12 @@ Rebuild the three results figures (Figures 2–4) from the saved results in `res
 python -m scripts.figures
 ```
 
+To export the PDFs used in the paper to `results/final/` without rerunning simulations:
+
+```bash
+python -m scripts.figures --pdf
+```
+
 ## Study details
 
 - [Simulator model](docs/model.md)

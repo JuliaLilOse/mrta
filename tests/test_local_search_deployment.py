@@ -49,6 +49,9 @@ def test_deployment_figure_uses_same_missions_as_tables(monkeypatch, tmp_path):
         assert [p.get_height() for p in robots.patches[::2]] == [2, 2] * len(LAMBDAS)
         assert [p.get_height() for p in tasks.patches if p.get_hatch()] == [15, 15] * len(LAMBDAS)
         assert [line.get_ydata()[0] for line in tasks.lines] == [70, 70] * len(LAMBDAS)
-    table = pd.read_csv(tmp_path / '05_collaboration.csv')
+    table = pd.read_csv(tmp_path / 'collaboration_evidence.csv')
     assert 'workload' not in table
     assert table.pickup_pct.tolist() == [25, 25]
+    assert {path.name for path in tmp_path.iterdir()} == {
+        'collaboration_evidence.csv', 'deployment_values.csv',
+    }

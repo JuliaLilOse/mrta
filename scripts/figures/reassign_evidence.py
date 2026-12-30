@@ -10,7 +10,7 @@ from scripts.data.study_config import ROOT, study_definition
 
 SERVICE = 60
 WEIGHTS = [0.80, 0.50, 0.20]
-STEM = '03_reassign_evidence'
+STEM = 'reassign_evidence'
 
 
 def mission_measures(result, depot):
@@ -73,42 +73,6 @@ def replay_missions():
                        **mission_measures(result, instance.depot))
 
 
-def latex_table(values):
-    """Format the mission means without rounding the source CSV."""
-    def row(label, field):
-        numbers = ' & '.join(f'{value:.1f}' for value in values[field])
-        return f'        {label} & {numbers}' + r' \\'
-
-    weights = ' & '.join(f'${weight:.2f}$' for weight in values.lam)
-    return '\n'.join([
-        r'\begin{table}[t]',
-        rf'    \caption{{Reassign at a service time of {SERVICE} steps.}}',
-        r'    \label{tab:reassign-evidence}',
-        r'    \centering',
-        r'    \footnotesize',
-        r'    \setlength{\tabcolsep}{3.5pt}',
-        r'    \renewcommand{\arraystretch}{1.15}',
-        r'    \begin{tabular}{@{}lrrr@{}}',
-        r'        \hline',
-        rf'        Travel weight $\lambda$ & {weights} \\',
-        r'        \hline',
-        r'        \multicolumn{4}{@{}l}{\textit{Mean fleet travel (moves)}} \\',
-        row('Before final returns', 'other_moves'),
-        row('Final returns to the depot', 'final_return_moves'),
-        row('Total fleet travel', 'fleet_travel'),
-        r'        \hline',
-        r'        \multicolumn{4}{@{}l}{\textit{Mean times (steps)}} \\',
-        row('Low-level task discovery', 'mean_low_discovery'),
-        row('Discovery to completion', 'mean_discovery_to_completion'),
-        row('Low-level task completion', 'mean_low_completion'),
-        row('Task completion (all tasks)', 'mean_task_completion'),
-        r'        \hline',
-        r'    \end{tabular}',
-        r'\end{table}',
-        '',
-    ])
-
-
 def build_reassign_evidence(out):
     missions = pd.DataFrame(replay_missions())
     # Average within each mission first so each scenario has equal weight.
@@ -118,7 +82,6 @@ def build_reassign_evidence(out):
     values = values.reset_index()
     out.mkdir(parents=True, exist_ok=True)
     values.to_csv(out / f'{STEM}.csv', index=False)
-    (out / f'{STEM}.tex').write_text(latex_table(values), encoding='utf-8')
 
 
 if __name__ == '__main__':

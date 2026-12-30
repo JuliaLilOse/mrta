@@ -29,7 +29,7 @@ def test_final_returns_start_at_each_robots_own_last_completion():
         evidence.mission_measures(result, depot)
 
 
-def test_table_averages_missions_and_rounds_only_the_latex(monkeypatch, tmp_path):
+def test_csv_averages_missions_without_rounding(monkeypatch, tmp_path):
     def records():
         for seed, discovery in enumerate([2, 3, 5]):
             for weight in evidence.WEIGHTS:
@@ -40,11 +40,8 @@ def test_table_averages_missions_and_rounds_only_the_latex(monkeypatch, tmp_path
 
     monkeypatch.setattr(evidence, 'replay_missions', records)
     evidence.build_reassign_evidence(tmp_path)
-    values = pd.read_csv(tmp_path / '03_reassign_evidence.csv')
+    values = pd.read_csv(tmp_path / 'reassign_evidence.csv')
     assert values.lam.tolist() == [.80, .50, .20]
     assert values.n.tolist() == [3, 3, 3]
     assert values.mean_low_discovery.tolist() == pytest.approx([10 / 3] * 3)
-    table = (tmp_path / '03_reassign_evidence.tex').read_text()
-    assert r'Travel weight $\lambda$ & $0.80$ & $0.50$ & $0.20$ \\' in table
-    assert r'Low-level task discovery & 3.3 & 3.3 & 3.3 \\' in table
-    assert r'\label{tab:reassign-evidence}' in table
+    assert {path.name for path in tmp_path.iterdir()} == {'reassign_evidence.csv'}

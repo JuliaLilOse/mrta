@@ -7,5 +7,7 @@ __pycache__/
 /results/final/*
 !/results/final/tradeoff_values.csv
 !/results/final/deployment_values.csv
+!/results/final/reassign_evidence.csv
+!/results/final/collaboration_evidence.csv
 /presentation_figures/
 .DS_Store

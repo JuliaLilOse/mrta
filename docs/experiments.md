@@ -34,6 +34,12 @@ rebuilds Figures 2–4 as PNGs in `docs/figures/`. No simulations are needed.
 Each results figure fits one paper column, with service times of 0, 20 and 60
 steps from top to bottom. Figure 1 is a separately prepared timeline.
 
+To export the PDFs for Figures 2–4 to `results/final/` from the same saved data:
+
+```bash
+python -m scripts.figures --pdf
+```
+
 1. [Illustrative example of replanning](figures/MRTA-five-planner-timeline.svg)
    shows all five planning methods in scenario 5, with four robots, 15
    high-level tasks, λ = 0.8 and a service time of 10 steps.
@@ -51,14 +57,16 @@ steps from top to bottom. Figure 1 is a separately prepared timeline.
 
 ## Experimental results
 
-The following tables average the same 30 scenarios under Home.
+The following CSVs provide supplementary evidence averaged across the same 30
+scenarios under Home.
 
-- [Reassign travel and completion times](../results/final/03_reassign_evidence.csv)
-- [Local Search initial deployment](../results/final/04_initial_deployment.csv)
-- [Local Search collaboration](../results/final/05_collaboration.csv) at
+- [Reassign travel and completion times](../results/final/reassign_evidence.csv)
+- [Local Search collaboration](../results/final/collaboration_evidence.csv) at
   λ = 0.80 and a service time of 60 steps
 
-To reproduce the tables independently, run
+Initial deployment counts are included in [deployment values](../results/final/deployment_values.csv).
+
+To reproduce the supporting CSVs independently, run
 `python -m scripts.figures.reassign_evidence` or
 `python -m scripts.figures.local_search_evidence`.
 
@@ -94,8 +102,8 @@ python -m scripts.figures --refresh
 ```
 
 This checks the five collections, recomputes the trade-off means and
-replays the Local Search and Reassign cases used in the tables. It updates
-the three PNGs in `docs/figures/` and saves the tables, plot data and vector
+replays the Local Search and Reassign cases used in the supplementary evidence. It updates
+the three PNGs in `docs/figures/` and saves the evidence CSVs, plot data and vector
 copies of the figures in `results/final/`.
 
 ### Research summaries

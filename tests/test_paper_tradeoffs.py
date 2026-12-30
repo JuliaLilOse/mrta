@@ -32,6 +32,14 @@ def test_paper_command_redraws_only_the_three_pngs(monkeypatch, tmp_path):
     }
 
 
+def test_paper_command_exports_pdfs_without_refresh(monkeypatch, tmp_path):
+    monkeypatch.setattr(Figure, 'savefig', lambda fig, path, **kw: path.touch())
+    main(out=tmp_path, pdf=True)
+    assert {path.name for path in tmp_path.iterdir()} == {
+        '01_local_search_tradeoffs.pdf', '02_local_search_deployment.pdf', '03_online_planners.pdf',
+    }
+
+
 def study_points():
     rows = []
     policies = ['home', 'pseudo_depot', 'pseudo_depot_used']

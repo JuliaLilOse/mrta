@@ -1,1 +1,1 @@
-"""Figures and supporting tables for the three paper comparisons."""
+"""Figures and supporting evidence for the three paper comparisons."""
